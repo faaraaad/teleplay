@@ -1,0 +1,10 @@
+# Gradle / build output
+.gradle/
+build/
+.kotlin/
+# Machine-specific
+local.properties
+.idea/
+*.iml
+# PWA
+pwa/node_modules/
