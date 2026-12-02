@@ -1,5 +1,8 @@
 package com.teleplay.app.ui.screens
 
+import kotlinx.coroutines.flow.StateFlow
+import com.teleplay.app.player.PlaybackPosition
+import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.rounded.Search
@@ -102,6 +105,7 @@ import com.teleplay.app.ui.theme.extractAccentColor
 @Composable
 fun NowPlayingScreen(
     playback: PlaybackUiState,
+    position: StateFlow<PlaybackPosition>,
     activeDownloads: Map<Long, Float>,
     onDismiss: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -151,11 +155,12 @@ fun NowPlayingScreen(
         )
     )
 
+    val pos by position.collectAsState()
     var draggingFraction by remember { mutableStateOf<Float?>(null) }
-    val duration = playback.durationMs.coerceAtLeast(1L)
+    val duration = pos.durationMs.coerceAtLeast(1L)
     val currentFraction = draggingFraction
-        ?: (playback.positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
-    val bufferedFraction = (playback.bufferedPositionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+        ?: (pos.positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+    val bufferedFraction = (pos.bufferedPositionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
 
     Box(
         modifier = Modifier
@@ -342,7 +347,7 @@ fun NowPlayingScreen(
                     color = Color.White.copy(alpha = 0.50f)
                 )
                 Text(
-                    formatDurationMs(playback.durationMs),
+                    formatDurationMs(pos.durationMs),
                     style = MaterialTheme.typography.labelSmall,
                     color = Color.White.copy(alpha = 0.50f)
                 )

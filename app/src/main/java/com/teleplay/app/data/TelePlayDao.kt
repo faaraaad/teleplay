@@ -12,19 +12,19 @@ interface TelePlayDao {
 
     // --- Tracks ---
 
-    @Query("SELECT * FROM tracks ORDER BY addedAt DESC")
+    @Query("SELECT * FROM tracks WHERE downloadStatus != 'PREVIEW' ORDER BY addedAt DESC")
     fun observeAllTracks(): Flow<List<TrackEntity>>
 
-    @Query("SELECT * FROM tracks WHERE isFavorite = 1 ORDER BY addedAt DESC")
+    @Query("SELECT * FROM tracks WHERE isFavorite = 1 AND downloadStatus != 'PREVIEW' ORDER BY addedAt DESC")
     fun observeFavorites(): Flow<List<TrackEntity>>
 
-    @Query("SELECT * FROM tracks WHERE TRIM(note) != '' ORDER BY noteUpdatedAt DESC, addedAt DESC")
+    @Query("SELECT * FROM tracks WHERE TRIM(note) != '' AND downloadStatus != 'PREVIEW' ORDER BY noteUpdatedAt DESC, addedAt DESC")
     fun observeTracksWithNotes(): Flow<List<TrackEntity>>
 
-    @Query("SELECT * FROM tracks WHERE lastPlayedAt > 0 ORDER BY lastPlayedAt DESC LIMIT 50")
+    @Query("SELECT * FROM tracks WHERE lastPlayedAt > 0 AND downloadStatus != 'PREVIEW' ORDER BY lastPlayedAt DESC LIMIT 50")
     fun observeRecentlyPlayed(): Flow<List<TrackEntity>>
 
-    @Query("SELECT * FROM tracks")
+    @Query("SELECT * FROM tracks WHERE downloadStatus != 'PREVIEW'")
     suspend fun getAllTracks(): List<TrackEntity>
 
     @Query("UPDATE tracks SET localUri = :localUri, artworkPath = :artworkPath WHERE id = :trackId")
@@ -33,7 +33,7 @@ interface TelePlayDao {
     @Query("SELECT * FROM tracks WHERE id = :id LIMIT 1")
     suspend fun getTrackById(id: Long): TrackEntity?
 
-    @Query("SELECT telegramUniqueId FROM tracks WHERE telegramUniqueId IS NOT NULL")
+    @Query("SELECT telegramUniqueId FROM tracks WHERE telegramUniqueId IS NOT NULL AND downloadStatus != 'PREVIEW'")
     suspend fun getAllTelegramUniqueIds(): List<String>
 
     @Query("SELECT * FROM tracks WHERE telegramUniqueId = :uniqueId LIMIT 1")
@@ -57,7 +57,7 @@ interface TelePlayDao {
     @Query("UPDATE tracks SET lastPlayedAt = :timestamp, playCount = playCount + 1 WHERE id = :trackId")
     suspend fun markPlayed(trackId: Long, timestamp: Long = System.currentTimeMillis())
 
-    @Query("UPDATE tracks SET downloadStatus = :status, localUri = :localUri WHERE id = :trackId")
+    @Query("UPDATE tracks SET downloadStatus = :status, localUri = :localUri WHERE id = :trackId AND downloadStatus != 'PREVIEW'")
     suspend fun updateDownloadState(trackId: Long, status: String, localUri: String?)
 
     @Query("UPDATE tracks SET telegramFileId = :fileId WHERE id = :trackId")
@@ -65,6 +65,13 @@ interface TelePlayDao {
 
     @Query("UPDATE tracks SET artworkPath = :artworkPath WHERE id = :trackId")
     suspend fun updateArtworkPath(trackId: Long, artworkPath: String?)
+
+    /** Turns a Search preview into a normal library track. */
+    @Query("UPDATE tracks SET downloadStatus = 'STREAM_ONLY', addedAt = :now WHERE telegramUniqueId = :uniqueId AND downloadStatus = 'PREVIEW'")
+    suspend fun promotePreview(uniqueId: String, now: Long = System.currentTimeMillis())
+
+    @Query("DELETE FROM tracks WHERE downloadStatus = 'PREVIEW'")
+    suspend fun deletePreviews()
 
     @Query("DELETE FROM tracks WHERE id = :trackId")
     suspend fun deleteTrack(trackId: Long)

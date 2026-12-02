@@ -1,5 +1,20 @@
 package com.teleplay.app.ui.components
 
+import kotlinx.coroutines.flow.StateFlow
+import com.teleplay.app.player.PlaybackPosition
+import androidx.compose.runtime.collectAsState
+import kotlin.math.roundToInt
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -155,20 +170,35 @@ fun TrackStatusBadge(
 fun MiniPlayerBar(
     track: TrackEntity,
     isPlaying: Boolean,
-    positionMs: Long,
-    durationMs: Long,
+    position: StateFlow<PlaybackPosition>,
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
     onClick: () -> Unit,
+    onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val progress = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+    // Dragging the card away (sideways or down) dismisses it.
+    var drag by remember { mutableStateOf(Offset.Zero) }
+    val farEnough = with(LocalDensity.current) { 96.dp.toPx() }
+    val pos by position.collectAsState()
+    val progress = if (pos.durationMs > 0L) (pos.positionMs.toFloat() / pos.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
 
     Surface(
         onClick = onClick,
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 12.dp)
+            .offset { IntOffset(drag.x.roundToInt(), drag.y.coerceAtLeast(0f).roundToInt()) }
+            .graphicsLayer { alpha = 1f - (maxOf(abs(drag.x), drag.y) / (farEnough * 2f)).coerceIn(0f, 0.7f) }
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragEnd = {
+                        if (abs(drag.x) > farEnough || drag.y > farEnough) onDismiss() else drag = Offset.Zero
+                    },
+                    onDragCancel = { drag = Offset.Zero },
+                    onDrag = { change, amount -> change.consume(); drag += amount }
+                )
+            },
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHighest,
         shadowElevation = 12.dp

@@ -13,6 +13,8 @@ object DownloadStatus {
     const val STREAM_ONLY = "STREAM_ONLY"
     const val DOWNLOADING = "DOWNLOADING"
     const val DOWNLOADED = "DOWNLOADED"
+    /** Played from Search but not added: hidden from every list and never downloaded or exported. */
+    const val PREVIEW = "PREVIEW"
 }
 
 @Entity(

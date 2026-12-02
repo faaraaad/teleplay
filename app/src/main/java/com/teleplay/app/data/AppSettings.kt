@@ -28,7 +28,10 @@ data class SettingsState(
     val prefetchCount: Int = 1,
     val prefetchWifiOnly: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.DARK,
-    val playbackSpeed: Float = 1.0f
+    val playbackSpeed: Float = 1.0f,
+    val searchChatId: Long = 0L,
+    val searchChatTitle: String = "",
+    val searchBot: String = "moozikestan_bot"
 )
 
 class AppSettings(context: Context) {
@@ -58,7 +61,10 @@ class AppSettings(context: Context) {
             prefetchCount = prefs.getInt("prefetch_count", 1).coerceIn(1, 3),
             prefetchWifiOnly = prefs.getBoolean("prefetch_wifi_only", false),
             themeMode = theme,
-            playbackSpeed = prefs.getFloat("playback_speed", 1.0f).coerceIn(0.5f, 2.0f)
+            playbackSpeed = prefs.getFloat("playback_speed", 1.0f).coerceIn(0.5f, 2.0f),
+            searchChatId = prefs.getLong("search_chat_id", 0L),
+            searchChatTitle = prefs.getString("search_chat_title", "") ?: "",
+            searchBot = prefs.getString("search_bot", "moozikestan_bot") ?: "moozikestan_bot"
         )
     }
 
@@ -116,6 +122,12 @@ class AppSettings(context: Context) {
 
     fun setPlaybackSpeed(speed: Float) {
         prefs.edit().putFloat("playback_speed", speed.coerceIn(0.5f, 2.0f)).apply()
+        _state.value = load()
+    }
+
+    fun setSearchTarget(chatId: Long, title: String, bot: String) {
+        prefs.edit().putLong("search_chat_id", chatId).putString("search_chat_title", title)
+            .putString("search_bot", bot.trim().removePrefix("@")).apply()
         _state.value = load()
     }
 }

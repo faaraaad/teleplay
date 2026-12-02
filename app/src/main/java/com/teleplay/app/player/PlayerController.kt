@@ -30,15 +30,18 @@ import kotlinx.coroutines.launch
 
 enum class RepeatOption { OFF, ALL, ONE }
 
+data class PlaybackPosition(
+    val positionMs: Long = 0L,
+    val bufferedPositionMs: Long = 0L,
+    val durationMs: Long = 0L
+)
+
 data class PlaybackUiState(
     val queue: List<TrackEntity> = emptyList(),
     val currentIndex: Int = -1,
     val currentTrack: TrackEntity? = null,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
-    val positionMs: Long = 0L,
-    val bufferedPositionMs: Long = 0L,
-    val durationMs: Long = 0L,
     val shuffleEnabled: Boolean = false,
     val repeatOption: RepeatOption = RepeatOption.OFF,
     val playbackSpeed: Float = 1.0f,
@@ -60,6 +63,10 @@ class PlayerController(
         PlaybackUiState(playbackSpeed = settings.state.value.playbackSpeed)
     )
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
+
+    // Ticks every 400ms, so it lives apart from `state`: collecting `state` must not recompose the whole app.
+    private val _position = MutableStateFlow(PlaybackPosition())
+    val position: StateFlow<PlaybackPosition> = _position.asStateFlow()
 
     fun connect() {
         if (controller != null) return
@@ -86,12 +93,8 @@ class PlayerController(
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
-            _state.update {
-                it.copy(
-                    isBuffering = playbackState == Player.STATE_BUFFERING,
-                    durationMs = controller?.duration?.coerceAtLeast(0L) ?: it.durationMs
-                )
-            }
+            _state.update { it.copy(isBuffering = playbackState == Player.STATE_BUFFERING) }
+            controller?.let { mc -> _position.update { it.copy(durationMs = mc.duration.coerceAtLeast(0L)) } }
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -102,11 +105,10 @@ class PlayerController(
             _state.update {
                 it.copy(
                     currentIndex = idx,
-                    currentTrack = track,
-                    durationMs = mc.duration.coerceAtLeast(0L),
-                    positionMs = 0L
+                    currentTrack = track
                 )
             }
+            _position.value = PlaybackPosition(durationMs = mc.duration.coerceAtLeast(0L))
             if (track != null) {
                 scope.launch(Dispatchers.IO) {
                     dao.markPlayed(track.id)
@@ -143,13 +145,11 @@ class PlayerController(
             while (true) {
                 val mc = controller
                 if (mc != null && mc.mediaItemCount > 0) {
-                    _state.update {
-                        it.copy(
-                            positionMs = mc.currentPosition.coerceAtLeast(0L),
-                            bufferedPositionMs = mc.bufferedPosition.coerceAtLeast(0L),
-                            durationMs = mc.duration.coerceAtLeast(0L)
-                        )
-                    }
+                    _position.value = PlaybackPosition(
+                        positionMs = mc.currentPosition.coerceAtLeast(0L),
+                        bufferedPositionMs = mc.bufferedPosition.coerceAtLeast(0L),
+                        durationMs = mc.duration.coerceAtLeast(0L)
+                    )
                 }
                 delay(400L)
             }
@@ -166,11 +166,13 @@ class PlayerController(
                     Player.REPEAT_MODE_ALL -> RepeatOption.ALL
                     Player.REPEAT_MODE_ONE -> RepeatOption.ONE
                     else -> RepeatOption.OFF
-                },
-                positionMs = mc.currentPosition.coerceAtLeast(0L),
-                durationMs = mc.duration.coerceAtLeast(0L)
+                }
             )
         }
+        _position.value = PlaybackPosition(
+            positionMs = mc.currentPosition.coerceAtLeast(0L),
+            durationMs = mc.duration.coerceAtLeast(0L)
+        )
     }
 
     private fun buildMediaItem(track: TrackEntity): MediaItem {
@@ -305,11 +307,10 @@ class PlayerController(
                 queue = emptyList(),
                 currentIndex = -1,
                 currentTrack = null,
-                isPlaying = false,
-                positionMs = 0L,
-                durationMs = 0L
+                isPlaying = false
             )
         }
+        _position.value = PlaybackPosition()
     }
 
     fun togglePlayPause() {

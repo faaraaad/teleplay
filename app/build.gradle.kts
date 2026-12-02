@@ -27,6 +27,8 @@ android {
 
     buildTypes {
         release {
+            // Signed with the debug key so it installs over the debug build; real release signing is not set up.
+            signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

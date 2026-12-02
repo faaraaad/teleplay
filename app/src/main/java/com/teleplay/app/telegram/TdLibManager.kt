@@ -82,6 +82,8 @@ class TdLibManager(
     }
 
     companion object {
+        private const val WINDOW = 5
+
         private val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "flac", "ogg", "opus", "wav", "aac", "wma")
     }
 
@@ -271,6 +273,7 @@ class TdLibManager(
         scope.launch {
             try {
                 val track = dao.getTrackById(trackId) ?: return@launch
+                if (track.downloadStatus == DownloadStatus.PREVIEW) return@launch
                 if (publicStorage.adoptLocalCopy(dao, trackId) != null) return@launch
                 val src = File(tdLocalPath)
                 if (!src.exists() || src.length() == 0L) return@launch
@@ -435,6 +438,45 @@ class TdLibManager(
     }
 
     /** Loads all joined groups and channels from the user's Telegram account. */
+    private var botCache: Pair<String, Long>? = null
+
+    private suspend fun sendText(chatId: Long, text: String): TdApi.Message? {
+        val content = TdApi.InputMessageText().apply { this.text = TdApi.FormattedText(text, emptyArray()) }
+        return send(TdApi.SendMessage(chatId, null, null, null, null, content)) as? TdApi.Message
+    }
+
+    /** Polls the newest [WINDOW] messages for up to 30s and returns the first one from the bot that [pick] accepts. */
+    private suspend fun <T : Any> awaitBot(chatId: Long, botUsername: String, sentDate: Int, pick: (TdApi.Message) -> T?): T? {
+        val name = botUsername.trim().removePrefix("@")
+        val botId = botCache?.takeIf { it.first == name }?.second
+            ?: ((send(TdApi.SearchPublicChat(name)) as? TdApi.Chat)?.type as? TdApi.ChatTypePrivate)?.userId
+                ?.also { botCache = name to it } ?: return null
+        return withTimeoutOrNull(30_000L) {
+            while (true) {
+                val msgs = (send(TdApi.GetChatHistory(chatId, 0, 0, WINDOW, false)) as? TdApi.Messages)?.messages.orEmpty()
+                msgs.filter { it.date >= sentDate && (it.senderId as? TdApi.MessageSenderUser)?.userId == botId }
+                    .firstNotNullOfOrNull(pick)?.let { return@withTimeoutOrNull it }
+                kotlinx.coroutines.delay(1_500)
+            }
+            @Suppress("UNREACHABLE_CODE") null
+        }
+    }
+
+    /** Sends "/query" to the group and returns the bot's parsed result list, or null on timeout / unknown format. */
+    suspend fun searchViaBot(chatId: Long, botUsername: String, query: String): List<BotResult>? {
+        val sent = sendText(chatId, "/" + query.trim().removePrefix("/")) ?: return null
+        return awaitBot(chatId, botUsername, sent.date) { m ->
+            (m.content as? TdApi.MessageText)?.text?.text?.let(::parseBotResults)?.takeIf { it.isNotEmpty() }
+        }
+    }
+
+    /** Sends the result's /dl command to the bot and returns the audio it posts back. */
+    suspend fun downloadViaBot(chatId: Long, chatTitle: String, botUsername: String, command: String): DiscoveredAudio? {
+        val sent = sendText(chatId, "$command@${botUsername.trim().removePrefix("@")}") ?: return null
+        val existing = dao.getAllTelegramUniqueIds().toHashSet()
+        return awaitBot(chatId, botUsername, sent.date) { extractAudioFromMessage(it, chatId, chatTitle, existing) }
+    }
+
     suspend fun loadGroupsAndChannels(): List<TelegramChat> = withContext(Dispatchers.IO) {
         send(TdApi.LoadChats(TdApi.ChatListMain(), 200))
         val chatsObj = send(TdApi.GetChats(TdApi.ChatListMain(), 200)) as? TdApi.Chats
@@ -724,4 +766,28 @@ class TdLibManager(
             }[fileId]
         }
     }
+}
+
+/** One row of the bot's search reply. [command] is the "/dl_xxxx" text to send back. */
+data class BotResult(val title: String, val meta: String, val command: String)
+
+// shortcut: tied to moozikestan_bot's current format ("N. title" / meta line / "/dl_id"); update if the bot changes.
+fun parseBotResults(text: String): List<BotResult> {
+    val head = Regex("""^\W*\d+\.\s+(.+)$""")
+    val cmd = Regex("""(/dl_\w+)""")
+    val out = mutableListOf<BotResult>()
+    var title: String? = null
+    var meta = ""
+    for (line in text.lines()) {
+        val l = line.trim()
+        val h = head.find(l)
+        val c = cmd.find(l)
+        when {
+            h != null -> { title = h.groupValues[1]; meta = "" }
+            c != null && title != null -> { out += BotResult(title, meta, c.groupValues[1]); title = null }
+            title != null && Regex("""\d+:\d{2}""").containsMatchIn(l) ->
+                meta = l.replace(Regex("""[^\w:.\s]"""), " ").replace(Regex("""\s+"""), " ").trim()
+        }
+    }
+    return out
 }

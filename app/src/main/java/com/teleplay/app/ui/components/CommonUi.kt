@@ -84,7 +84,8 @@ fun SearchField(
     query: String,
     onQueryChange: (String) -> Unit,
     placeholder: String,
-    autoFocus: Boolean = true
+    autoFocus: Boolean = true,
+    modifier: Modifier = Modifier.fillMaxWidth()
 ) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { if (autoFocus) focus.requestFocus() }
@@ -102,8 +103,7 @@ fun SearchField(
             focusedIndicatorColor = Color.Transparent,
             unfocusedIndicatorColor = Color.Transparent
         ),
-        modifier = Modifier
-            .fillMaxWidth()
+        modifier = modifier
             .padding(bottom = 12.dp)
             .focusRequester(focus)
     )

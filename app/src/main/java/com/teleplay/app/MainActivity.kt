@@ -31,6 +31,16 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +49,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.EditNote
@@ -71,6 +82,7 @@ import com.teleplay.app.ui.screens.NotesScreen
 import com.teleplay.app.ui.screens.NowPlayingScreen
 import com.teleplay.app.ui.screens.PlaylistsScreen
 import com.teleplay.app.ui.screens.ProxyConfigDialog
+import com.teleplay.app.ui.screens.SearchScreen
 import com.teleplay.app.ui.screens.SettingsScreen
 import com.teleplay.app.ui.screens.TelegramScreen
 import com.teleplay.app.ui.theme.TelePlayTheme
@@ -78,7 +90,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private enum class NavTab { LIBRARY, PLAYLISTS, NOTES, TELEGRAM }
+private enum class NavTab { LIBRARY, PLAYLISTS, NOTES, TELEGRAM, SEARCH }
 
 class MainActivity : ComponentActivity() {
 
@@ -206,6 +218,8 @@ private fun TelePlayRoot(app: TelePlayApp) {
         }
     }
 
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { dao.deletePreviews() } }
+
     LaunchedEffect(Unit) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
@@ -251,6 +265,21 @@ private fun TelePlayRoot(app: TelePlayApp) {
         }
     }
 
+    // Search results play as hidden previews; Add and Play next promote them into the library.
+    fun playPreview(audio: DiscoveredAudio) {
+        if (playback.currentTrack?.telegramUniqueId == audio.uniqueId) {
+            app.playerController.togglePlayPause()
+            return
+        }
+        scope.launch {
+            val track = withContext(Dispatchers.IO) {
+                dao.insertTrackIgnore(audio.toTrack(DownloadStatus.PREVIEW))
+                dao.getTrackByTelegramUniqueId(audio.uniqueId)
+            } ?: return@launch
+            app.playerController.playTracks(listOf(track))
+        }
+    }
+
     fun importDiscoveredAudio(
         items: List<DiscoveredAudio>,
         downloadNow: Boolean,
@@ -271,6 +300,7 @@ private fun TelePlayRoot(app: TelePlayApp) {
 
             for (a in items) {
                 if (a.messageId > maxMessageId) maxMessageId = a.messageId
+                dao.promotePreview(a.uniqueId)
                 val existing = dao.getTrackByTelegramUniqueId(a.uniqueId)
                 val trackId: Long
                 if (existing != null) {
@@ -331,7 +361,8 @@ private fun TelePlayRoot(app: TelePlayApp) {
             "Library" to Icons.Rounded.LibraryMusic,
             "Playlists" to Icons.AutoMirrored.Rounded.QueueMusic,
             "Notes" to Icons.Rounded.EditNote,
-            "Telegram" to Icons.AutoMirrored.Rounded.Send
+            "Telegram" to Icons.AutoMirrored.Rounded.Send,
+            "Search" to Icons.Rounded.Search
         )
     }
 
@@ -474,6 +505,30 @@ private fun TelePlayRoot(app: TelePlayApp) {
                             )
                         }
 
+                        NavTab.SEARCH -> {
+                            SearchScreen(
+                                tdLib = app.tdLibManager,
+                                authState = authState,
+                                settings = settings,
+                                onSaveTarget = { id, t, b -> app.settings.setSearchTarget(id, t, b) },
+                                playingUniqueId = playback.currentTrack?.telegramUniqueId,
+                                isPlaying = playback.isPlaying,
+                                onPlayAudio = ::playPreview,
+                                onPlayNext = { audio ->
+                                    scope.launch {
+                                        val track = withContext(Dispatchers.IO) {
+                                            dao.insertTrackIgnore(audio.toTrack(DownloadStatus.STREAM_ONLY))
+                                            dao.promotePreview(audio.uniqueId)
+                                            dao.getTrackByTelegramUniqueId(audio.uniqueId)
+                                        }
+                                        if (track != null) addToQueue(track)
+                                    }
+                                },
+                                onAddAudio = { importDiscoveredAudio(listOf(it), false, null, null) },
+                                bottomPadding = floatingChromeSpace
+                            )
+                        }
+
                         NavTab.TELEGRAM -> {
                             TelegramScreen(
                                 tdLib = app.tdLibManager,
@@ -514,7 +569,20 @@ private fun TelePlayRoot(app: TelePlayApp) {
                     }
                 }
 
-                // Bottom chrome: mini player above the labelled navigation bar
+                // Light fade so the icons stay readable over the list.
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(chromeHeight + 24.dp)
+                        .background(
+                            androidx.compose.ui.graphics.Brush.verticalGradient(
+                                listOf(Color.Transparent, MaterialTheme.colorScheme.background.copy(alpha = 0.35f), MaterialTheme.colorScheme.background.copy(alpha = 0.6f))
+                            )
+                        )
+                )
+
+                // Bottom chrome: mini player above the icon bar
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -526,21 +594,47 @@ private fun TelePlayRoot(app: TelePlayApp) {
                         MiniPlayerBar(
                             track = currentTrack,
                             isPlaying = playback.isPlaying,
-                            positionMs = playback.positionMs,
-                            durationMs = playback.durationMs,
+                            position = app.playerController.position,
                             onTogglePlay = { app.playerController.togglePlayPause() },
                             onNext = { app.playerController.skipNext() },
-                            onClick = { showNowPlaying = true }
+                            onClick = { showNowPlaying = true },
+                            onDismiss = { app.playerController.clearQueue() }
                         )
                     }
-                    NavigationBar {
+                    // Icon-only tab bar: no box, just the icons over the list.
+                    Row(
+                        Modifier
+                            .navigationBarsPadding()
+                            .padding(start = 20.dp, end = 20.dp, bottom = 8.dp)
+                            .fillMaxWidth()
+                            .height(52.dp),
+                        horizontalArrangement = Arrangement.SpaceAround,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         navItems.forEachIndexed { idx, (label, icon) ->
-                            NavigationBarItem(
-                                selected = activeTab.ordinal == idx,
-                                onClick = { activeTab = NavTab.entries[idx] },
-                                icon = { Icon(icon, contentDescription = null) },
-                                label = { Text(label) }
-                            )
+                            val on = activeTab.ordinal == idx
+                            Box(
+                                Modifier
+                                    .size(52.dp)
+                                    .clip(CircleShape)
+                                    .selectable(on, role = Role.Tab) { activeTab = NavTab.entries[idx] },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    icon, label,
+                                    tint = if (on) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                                    modifier = Modifier.size(27.dp)
+                                )
+                                if (on) Box(
+                                    Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(bottom = 3.dp)
+                                        .size(5.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary)
+                                )
+                            }
                         }
                     }
                 }
@@ -592,6 +686,7 @@ private fun TelePlayRoot(app: TelePlayApp) {
                     TelePlayTheme(themeMode = ThemeMode.DARK) {
                         NowPlayingScreen(
                             playback = playback,
+                            position = app.playerController.position,
                             activeDownloads = activeDownloads,
                             onDismiss = { showNowPlaying = false },
                             onTogglePlayPause = { app.playerController.togglePlayPause() },
