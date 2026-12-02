@@ -478,8 +478,6 @@ private fun TelePlayRoot(app: TelePlayApp) {
                             TelegramScreen(
                                 tdLib = app.tdLibManager,
                                 authState = authState,
-                                savedApiId = settings.apiId,
-                                savedApiHash = settings.apiHash,
                                 syncedChannels = syncedChannels,
                                 playlists = playlists,
                                 playingUniqueId = playback.currentTrack?.telegramUniqueId,
@@ -574,6 +572,12 @@ private fun TelePlayRoot(app: TelePlayApp) {
                         },
                         onLogoutTelegram = {
                             scope.launch { app.tdLibManager.logout() }
+                        },
+                        onJoinChat = { input ->
+                            app.tdLibManager.joinChat(input).also { error ->
+                                // The new chat shows up in the Telegram tab's list.
+                                if (error == null) Toast.makeText(context, "Joined", Toast.LENGTH_SHORT).show()
+                            }
                         }
                     )
                 }

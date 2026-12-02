@@ -1,5 +1,10 @@
 package com.teleplay.app.telegram
 
+import com.teleplay.app.BuildConfig
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
 import android.content.Context
 import android.os.Build
 import com.teleplay.app.data.AppSettings
@@ -80,22 +85,37 @@ class TdLibManager(
         private val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "flac", "ogg", "opus", "wav", "aac", "wma")
     }
 
+    /** Starts Telegram. The api_id/api_hash come from the worker the first time and are cached afterwards. */
     fun startIfCredentialsPresent() {
         val s = settings.state.value
         if (s.apiId > 0 && s.apiHash.isNotBlank()) {
             initClient()
-        } else {
-            _authState.value = TdAuthState.NeedsApiCredentials
-        }
-    }
-
-    fun submitApiCredentials(apiId: Int, apiHash: String) {
-        if (apiId <= 0 || apiHash.isBlank()) {
-            _authState.value = TdAuthState.Error("Please enter a valid api_id and api_hash.")
             return
         }
-        settings.saveApiCredentials(apiId, apiHash.trim())
-        initClient()
+        _authState.value = TdAuthState.Connecting
+        scope.launch(Dispatchers.IO) {
+            val fetched = runCatching {
+                val conn = (URL(BuildConfig.TG_CONFIG_URL).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 10_000
+                    readTimeout = 10_000
+                    setRequestProperty("X-TP-Token", BuildConfig.TG_CONFIG_TOKEN)
+                }
+                try {
+                    check(conn.responseCode == 200) { "HTTP ${conn.responseCode}" }
+                    JSONObject(conn.inputStream.bufferedReader().readText())
+                } finally {
+                    conn.disconnect()
+                }
+            }.getOrNull()
+            val id = fetched?.optInt("apiId") ?: 0
+            val hash = fetched?.optString("apiHash").orEmpty()
+            if (id > 0 && hash.isNotBlank()) {
+                settings.saveApiCredentials(id, hash)
+                initClient()
+            } else {
+                _authState.value = TdAuthState.Error("Can't reach the TelePlay server. Check your connection and try again.")
+            }
+        }
     }
 
     @Synchronized
@@ -309,13 +329,10 @@ class TdLibManager(
 
     /**
      * Resets an in-progress or active Telegram login so the user can go back and
-     * sign in with a different phone number (or re-enter API credentials).
+     * sign in with a different phone number .
      */
-    suspend fun resetAuth(clearApiCredentials: Boolean = false) = withContext(Dispatchers.IO) {
+    suspend fun resetAuth() = withContext(Dispatchers.IO) {
         _authState.value = TdAuthState.Connecting
-        if (clearApiCredentials) {
-            settings.saveApiCredentials(0, "")
-        }
         runCatching { closeClient() }
         synchronized(this@TdLibManager) {
             client = null
@@ -325,10 +342,35 @@ class TdLibManager(
             File(context.filesDir, "tdlib/db").deleteRecursively()
         }
         lastPhoneNumber = ""
-        if (clearApiCredentials) {
-            _authState.value = TdAuthState.NeedsApiCredentials
+        initClient()
+    }
+
+    /**
+     * Joins a public channel/group (@name, t.me/name) or a private one (t.me/+hash, t.me/joinchat/hash).
+     * Returns null on success, otherwise a message to show.
+     */
+    suspend fun joinChat(input: String): String? {
+        val raw = input.trim()
+        if (raw.isEmpty()) return "Enter a channel or group name or link."
+        if (authState.value !is TdAuthState.Ready) return "Sign in to Telegram first."
+        val invite = Regex("""(?:t(?:elegram)?\.me/\+|joinchat/|^\+)([\w-]{10,})""", RegexOption.IGNORE_CASE).find(raw)
+        val result = if (invite != null) {
+            send(TdApi.JoinChatByInviteLink("https://t.me/+" + invite.groupValues[1]))
         } else {
-            initClient()
+            val name = raw.replace(Regex("^https?://", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("^(www\\.)?(t|telegram)\\.me/", RegexOption.IGNORE_CASE), "")
+                .removePrefix("@").split('/', '?', '#').first()
+            val chat = send(TdApi.SearchPublicChat(name)) as? TdApi.Chat
+                ?: return "No channel or group with that name."
+            send(TdApi.JoinChat(chat.id))
+        }
+        return when (result) {
+            is TdApi.Error -> when {
+                result.message.contains("already", true) -> "You are already a member."
+                result.message.contains("INVITE_HASH", true) -> "This invite link is expired or not valid."
+                else -> result.message
+            }
+            else -> null
         }
     }
 

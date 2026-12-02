@@ -15,6 +15,11 @@ android {
         versionCode = 1
         versionName = "1.0.0"
 
+        // Telegram api_id/api_hash live in the Cloudflare worker, not in the app.
+        // shortcut: the shared token only stops casual scraping, rotate TG_TOKEN on the worker if it leaks
+        buildConfigField("String", "TG_CONFIG_URL", "\"https://teleplay-pwa-v2.farhadf10.workers.dev/api/tg-config\"")
+        buildConfigField("String", "TG_CONFIG_TOKEN", "\"9d3b1ab6fddfcea8a56def29944b9c2483ec9a47c50a9bc9\"")
+
         vectorDrawables {
             useSupportLibrary = true
         }

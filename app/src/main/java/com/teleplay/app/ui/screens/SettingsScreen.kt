@@ -38,6 +38,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,6 +64,7 @@ fun SettingsScreen(
     onSetThemeMode: (ThemeMode) -> Unit,
     onScanLocalMusic: () -> Unit,
     onLogoutTelegram: () -> Unit,
+    onJoinChat: suspend (String) -> String?,
     onExportData: suspend (Uri, String) -> Unit,
     onImportData: suspend (Uri, String) -> Unit,
     onDataImported: () -> Unit
@@ -125,6 +129,46 @@ fun SettingsScreen(
                     if (authState is TdAuthState.Ready) {
                         TextButton(onClick = { confirmLogout = true }, modifier = Modifier.fillMaxWidth()) {
                             Text("Log out", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+
+            // Join a channel or group
+            item {
+                SettingsSection(title = "JOIN A CHANNEL OR GROUP") {
+                    if (authState !is TdAuthState.Ready) {
+                        Text("Sign in to Telegram to join channels.", style = MaterialTheme.typography.bodyMedium)
+                    } else {
+                        var link by remember { mutableStateOf("") }
+                        var joining by remember { mutableStateOf(false) }
+                        var message by remember { mutableStateOf<String?>(null) }
+                        val scope = rememberCoroutineScope()
+                        OutlinedTextField(
+                            value = link,
+                            onValueChange = { link = it; message = null },
+                            label = { Text("@name or t.me/link") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        FilledTonalButton(
+                            onClick = {
+                                joining = true
+                                scope.launch {
+                                    val error = onJoinChat(link)
+                                    joining = false
+                                    message = error ?: "Joined."
+                                    if (error == null) link = ""
+                                }
+                            },
+                            enabled = link.isNotBlank() && !joining,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(if (joining) "Joining…" else "Join")
+                        }
+                        message?.let {
+                            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }

@@ -94,8 +94,6 @@ import kotlinx.coroutines.launch
 fun TelegramScreen(
     tdLib: TdLibManager,
     authState: TdAuthState,
-    savedApiId: Int,
-    savedApiHash: String,
     syncedChannels: List<SyncedChannelEntity>,
     playlists: List<PlaylistWithCount>,
     playingUniqueId: String?,
@@ -117,9 +115,6 @@ fun TelegramScreen(
     if (authState !is TdAuthState.Ready) {
         TelegramLoginView(
             authState = authState,
-            savedApiId = savedApiId,
-            savedApiHash = savedApiHash,
-            onSubmitApi = { id, hash -> tdLib.submitApiCredentials(id, hash) },
             onSubmitPhone = { phone, onErr ->
                 scope.launch { tdLib.submitPhoneNumber(phone)?.let(onErr) }
             },
@@ -129,9 +124,10 @@ fun TelegramScreen(
             onSubmitPassword = { pass, onErr ->
                 scope.launch { tdLib.submitPassword(pass)?.let(onErr) }
             },
-            onResetAuth = { clearApi ->
-                scope.launch { tdLib.resetAuth(clearApiCredentials = clearApi) }
+            onResetAuth = {
+                scope.launch { tdLib.resetAuth() }
             },
+            onRetry = { tdLib.startIfCredentialsPresent() },
             onOpenProxyDialog = onOpenProxyDialog,
             bottomPadding = bottomPadding
         )
@@ -721,18 +717,14 @@ private fun ImportPlaylistOptionDialog(
 @Composable
 private fun TelegramLoginView(
     authState: TdAuthState,
-    savedApiId: Int,
-    savedApiHash: String,
-    onSubmitApi: (Int, String) -> Unit,
     onSubmitPhone: (String, (String) -> Unit) -> Unit,
     onSubmitCode: (String, (String) -> Unit) -> Unit,
     onSubmitPassword: (String, (String) -> Unit) -> Unit,
-    onResetAuth: (clearApi: Boolean) -> Unit,
+    onResetAuth: () -> Unit,
+    onRetry: () -> Unit,
     onOpenProxyDialog: () -> Unit,
     bottomPadding: Dp
 ) {
-    var apiIdText by remember { mutableStateOf(if (savedApiId > 0) savedApiId.toString() else "") }
-    var apiHashText by remember { mutableStateOf(savedApiHash) }
     var phone by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -783,35 +775,16 @@ private fun TelegramLoginView(
         when (authState) {
             is TdAuthState.Idle, is TdAuthState.NeedsApiCredentials, is TdAuthState.Error -> {
                 Text(
-                    "Sign in with your API credentials from my.telegram.org.",
+                    "Couldn't connect to Telegram.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                OutlinedTextField(
-                    value = apiIdText,
-                    onValueChange = { apiIdText = it.filter(Char::isDigit) },
-                    label = { Text("API ID") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = apiHashText,
-                    onValueChange = { apiHashText = it },
-                    label = { Text("API Hash") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
                 Button(
-                    onClick = {
-                        errorMsg = null
-                        onSubmitApi(apiIdText.toIntOrNull() ?: 0, apiHashText)
-                    },
-                    enabled = apiIdText.isNotBlank() && apiHashText.isNotBlank(),
+                    onClick = { errorMsg = null; onRetry() },
                     modifier = Modifier.fillMaxWidth().height(50.dp),
                     shape = RoundedCornerShape(14.dp)
                 ) {
-                    Text("Continue")
+                    Text("Retry")
                 }
             }
 
@@ -846,12 +819,6 @@ private fun TelegramLoginView(
                 ) {
                     Text("Send Code")
                 }
-                TextButton(
-                    onClick = { errorMsg = null; onResetAuth(true) },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Change API Credentials")
-                }
             }
 
             is TdAuthState.WaitingCode -> {
@@ -880,7 +847,7 @@ private fun TelegramLoginView(
                     Text("Verify")
                 }
                 OutlinedButton(
-                    onClick = { errorMsg = null; code = ""; onResetAuth(false) },
+                    onClick = { errorMsg = null; code = ""; onResetAuth() },
                     modifier = Modifier.fillMaxWidth().height(46.dp),
                     shape = RoundedCornerShape(14.dp)
                 ) {
@@ -922,17 +889,11 @@ private fun TelegramLoginView(
                     Text("Unlock Account")
                 }
                 OutlinedButton(
-                    onClick = { errorMsg = null; password = ""; onResetAuth(false) },
+                    onClick = { errorMsg = null; password = ""; onResetAuth() },
                     modifier = Modifier.fillMaxWidth().height(46.dp),
                     shape = RoundedCornerShape(14.dp)
                 ) {
                     Text("Back / Add Different Account")
-                }
-                TextButton(
-                    onClick = { errorMsg = null; password = ""; onResetAuth(true) },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Change API Credentials")
                 }
             }
 

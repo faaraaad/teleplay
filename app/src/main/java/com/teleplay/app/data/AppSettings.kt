@@ -62,15 +62,12 @@ class AppSettings(context: Context) {
         )
     }
 
-    fun toJson(): JSONObject = JSONObject(prefs.all)
+    fun toJson(): JSONObject = JSONObject(prefs.all.filterKeys { it != "api_id" && it != "api_hash" })
 
-    /** Applies settings from a backup. Blank API credentials never overwrite existing ones. */
+    /** Applies settings from a backup. The Telegram API credentials always come from the worker. */
     fun restore(json: JSONObject) {
         val current = state.value
         val edit = prefs.edit()
-        if (json.optInt("api_id") > 0 && json.optString("api_hash").isNotBlank()) {
-            edit.putInt("api_id", json.optInt("api_id")).putString("api_hash", json.optString("api_hash"))
-        }
         listOf("proxy_type", "proxy_host", "proxy_user", "proxy_pass", "proxy_secret", "theme_mode")
             .filter(json::has)
             .forEach { edit.putString(it, json.optString(it)) }
