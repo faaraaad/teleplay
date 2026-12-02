@@ -1,6 +1,6 @@
 // Same tables and column names as the Android app's Room database, so backups are interchangeable.
 const ART = new Map(), PHOTO = new Map(); // object URLs of cached artwork / chat photos
-const DEF = { prefetchCount: 1, themeMode: "DARK", playbackSpeed: 1, apiId: 0, apiHash: "" };
+const DEF = { prefetchCount: 1, themeMode: "DARK", playbackSpeed: 1 };
 const S = { tracks: [], playlists: [], plt: [], synced: [], settings: { ...DEF } };
 const STORES = { tracks: "id", playlists: "id", plt: ["playlistId", "trackId"], synced: "chatId", blobs: "k", kv: "k" };
 let _db;
@@ -90,7 +90,6 @@ async function aesKey(pw, salt) {
 async function exportBackup(pw) {
   const row = (t) => Object.fromEntries(Object.entries(t).filter(([, v]) => v !== null && v !== undefined).map(([k, v]) => [k, typeof v === "boolean" ? +v : v]));
   const data = { version: 1, settings: {}, tables: { tracks: S.tracks.map((t) => row({ ...t, localUri: null, artworkPath: null, downloadStatus: t.source === "LOCAL" ? t.downloadStatus : "STREAM_ONLY" })), playlists: S.playlists, playlist_tracks: S.plt, synced_channels: S.synced } };
-  if (S.settings.apiId) Object.assign(data.settings, { api_id: S.settings.apiId, api_hash: S.settings.apiHash });
   if (localStorage.session) data.webSession = localStorage.session;
   const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
   const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: MAGIC }, await aesKey(pw, salt), new TextEncoder().encode(JSON.stringify(data))));
@@ -114,7 +113,6 @@ async function importBackup(buf, pw) {
   for (const p of T.playlists) await dbPut("playlists", p);
   for (const x of T.playlist_tracks.filter((x) => ids.has(x.trackId))) await dbPut("plt", x);
   for (const c of T.synced_channels) await dbPut("synced", c);
-  if (b.settings?.api_id > 0 && b.settings.api_hash) await saveSettings({ apiId: b.settings.api_id, apiHash: b.settings.api_hash });
   if (b.webSession) localStorage.session = b.webSession;
   await loadStore();
 }

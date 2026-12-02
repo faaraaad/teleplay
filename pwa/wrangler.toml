@@ -1,4 +1,4 @@
-name = "teleplay-pwa"
+name = "teleplay-pwa-v2"
 main = "worker.js"
 compatibility_date = "2026-01-01"
 

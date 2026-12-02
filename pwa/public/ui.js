@@ -162,8 +162,7 @@ function viewTelegram() {
   const err = T.err ? `<p class="err">${esc(T.err)}</p>` : "";
   const box = (inner) => `<div class="login"><h1>Telegram</h1><p class="sub" style="margin:8px 0 20px">${inner[0]}</p>${inner[1]}${err}</div>`;
   switch (T.state) {
-    case "api": return box(['Create an app at <b>my.telegram.org</b> to get an API ID and hash. They stay on this device.', field("aid", "API ID", 'inputmode="numeric"') + field("ahash", "API Hash") + `<button class="btn w" data-a="apisave">Continue</button>`]);
-    case "phone": return box(["Sign in with your Telegram account.", field("ph", "Phone Number", 'inputmode="tel" placeholder="+98…" type="tel"') + `<button class="btn w" data-a="phsend">Send Code</button><button class="btn tx w" data-a="tgapi">Change API Credentials</button>`]);
+    case "phone": return box(["Sign in with your Telegram account.", field("ph", "Phone Number", 'inputmode="tel" placeholder="+98…" type="tel"') + `<button class="btn w" data-a="phsend">Send Code</button>`]);
     case "code": return box(["Enter the code Telegram sent to your account.", field("cd", "Code", 'inputmode="numeric"') + `<button class="btn w" data-a="cdsend">Verify</button><button class="btn tx w" data-a="tgback">Back / Use Different Phone Number</button>`]);
     case "password": return box(["Two-step verification is on.", field("pw", "2FA Password", 'type="password"') + `<button class="btn w" data-a="pwsend">Unlock Account</button><button class="btn tx w" data-a="tgback">Back / Add Different Account</button>`]);
     case "offline": return box(["Can't reach Telegram. Downloaded songs still play.", `<button class="btn w" data-a="tgretry">Retry</button>`]);
@@ -243,6 +242,7 @@ function settingsPage() {
   const est = EST;
   return `<div class="page"><div class="top">${ib("arrow_back", "setback")}<h2 class="hd2">Settings</h2></div><div class="body" data-sc="set">
     ${sec("TELEGRAM", row(T.state === "ready" ? esc(T.me?.firstName || "") + (T.me?.phone ? " · +" + esc(T.me.phone) : "") : T.state === "connecting" ? "Connecting…" : "Not signed in", "", T.state === "ready" ? `<button class="btn tx err" data-a="logout">Log out</button>` : ""))}
+    ${sec("JOIN A CHANNEL OR GROUP", T.state === "ready" ? `<div style="padding:10px 0"><label class="fld"><input id="jn" placeholder="@name or t.me/link" autocomplete="off" autocapitalize="off"><span>Channel / group</span></label><button class="btn tn w" style="margin-top:10px" data-a="join">Join</button></div>` : row("Sign in to Telegram to join channels."))}
     ${sec("STREAMING & PREFETCH", row("Prefetch ahead", "Songs loaded in the background while one plays") + `<div class="chips" style="padding:0 0 10px">${[1, 2, 3].map((n) => `<button class="chip ${S.settings.prefetchCount === n ? "on" : ""}" data-a="prefetch" data-n="${n}">${n} ${n === 1 ? "track" : "tracks"}</button>`).join("")}</div>`)}
     ${sec("STORAGE", row("Offline songs are kept inside this app" + (est?.usage ? ` (${fmtSize(est.usage)} used)` : ""), "Use “Save file” in a song's menu to copy it to your device.") + `<button class="btn ol w" style="margin-bottom:10px" data-a="addfiles">Add audio files from this device</button>`)}
     ${sec("BACKUP", row("Export or import your library, playlists, notes and Telegram sign-in as one password-protected file.") + `<div class="row2" style="padding-bottom:10px"><button class="btn tn" data-a="bkexport">Export data</button><button class="btn tn" data-a="bkimport">Import data</button></div>`)}
@@ -412,9 +412,8 @@ Object.assign(H, {
   qjump: (el) => playIndex(+el.dataset.i), qrm: (el) => removeFromQueue(+el.dataset.i),
   qclear: () => confirmDlg("Clear queue?", `Playback stops and all ${P.queue.length} tracks leave the queue.`, "Clear", () => { clearQueue(); U.queue = false; U.np = false; overlays = 0; history.go(-1); }),
   // telegram
-  apisave: () => { const id = parseInt($("#aid").value), h = $("#ahash").value.trim(); if (!id || !h) { T.err = "Enter both the API ID and the API hash."; return render(); } saveSettings({ apiId: id, apiHash: h }).then(startTele); },
   phsend: () => { const v = $("#ph").value.trim(); if (v) T.submit(v); }, cdsend: () => { const v = $("#cd").value.trim(); if (v) T.submit(v); }, pwsend: () => T.submit($("#pw").value),
-  tgback: () => teleReset(false), tgapi: () => teleReset(true), tgretry: startTele,
+  tgback: () => teleReset(), tgretry: startTele,
   tgsearch: () => { U.tgQ = U.tgQ == null ? "" : null; render(); $("#tgq")?.focus(); }, tgrefresh: loadChats, stok: () => { U.status = null; render(); },
   logout: () => confirmDlg("Log out of Telegram?", "Songs already in your library stay, but cloud songs can't play until you sign in again.", "Log out", teleLogout),
   openchat: (el) => openChat(el.dataset.id), chatback: back,
@@ -438,6 +437,7 @@ Object.assign(H, {
     render();
   },
   // settings
+  join: async (el) => { const v = $("#jn").value; if (!v.trim()) return; el.disabled = true; try { const t = await joinChat(v); toast("Joined " + t); $("#jn") && ($("#jn").value = ""); } catch (e) { toast(e.message); } el.disabled = false; },
   prefetch: (el) => saveSettings({ prefetchCount: +el.dataset.n }).then(render),
   theme: (el) => saveSettings({ themeMode: el.dataset.k }).then(() => { applyTheme(); render(); }),
   bkexport: () => pwDlg("Protect the backup", "Anyone with this file and its password can use your Telegram account. A forgotten password cannot be recovered.", async (pw, pw2) => {

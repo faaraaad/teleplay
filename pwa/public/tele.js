@@ -1,14 +1,24 @@
 const { TelegramClient, Api, StringSession } = TG;
-// state: idle | api | connecting | phone | code | password | ready | offline
+// state: idle | connecting | phone | code | password | ready | offline
 const T = { client: null, state: "idle", err: "", me: null, chats: [], ents: new Map(), loading: false, resolve: null, onChange: () => {} };
 const setT = (state, err = "") => { T.state = state; T.err = err; T.onChange(); };
 const ask = (state) => new Promise((res) => { T.resolve = res; setT(state); });
 T.submit = (v) => { const r = T.resolve; T.resolve = null; T.err = ""; r?.(v); };
 
+// The Telegram app credentials live in the Cloudflare worker; fetched once, then cached on the device.
+const CFG_TOKEN = "9d3b1ab6fddfcea8a56def29944b9c2483ec9a47c50a9bc9"; // shortcut: shared token only stops casual scraping, rotate TG_TOKEN if it leaks
+async function getConfig() {
+  try { const c = JSON.parse(localStorage.tgcfg || "null"); if (c?.apiId && c?.apiHash) return c; } catch {}
+  try {
+    const r = await fetch("/api/tg-config", { headers: { "X-TP-Token": CFG_TOKEN } });
+    if (!r.ok) throw new Error(r.status);
+    const c = await r.json(); localStorage.tgcfg = JSON.stringify(c); return c;
+  } catch { return null; }
+}
 async function startTele() {
-  const { apiId, apiHash } = S.settings;
-  if (!apiId || !apiHash) return setT("api");
+  const cfg = await getConfig(); const { apiId, apiHash } = cfg || {};
   setT("connecting");
+  if (!apiId || !apiHash) return setT("offline", "Can't reach the TelePlay server to get Telegram access.");
   try { await T.client?.disconnect(); } catch {}
   const client = (T.client = new TelegramClient(new StringSession(localStorage.session || ""), +apiId, apiHash, { connectionRetries: 5, useWSS: true, deviceModel: "TelePlay Web", appVersion: "1.0" }));
   try {
@@ -26,14 +36,13 @@ async function startTele() {
   setT("ready");
   loadChats();
 }
-async function teleReset(clearApi) {
-  if (clearApi) await saveSettings({ apiId: 0, apiHash: "" });
+async function teleReset() {
   localStorage.removeItem("session"); T.resolve = null; T.me = null; T.chats = [];
   startTele();
 }
 async function teleLogout() {
   try { await T.client.invoke(new Api.auth.LogOut()); } catch {}
-  await teleReset(false);
+  await teleReset();
 }
 
 async function loadChats() {
@@ -97,4 +106,24 @@ async function fetchArt(t) {
     await dbPut("blobs", { k: "i" + t.id, blob }); ART.set(t.id, URL.createObjectURL(blob));
     t.artworkPath = "idb"; await saveTrack(t); window.render?.();
   } catch {}
+}
+
+// Joins a public @name / t.me/name or a private invite link (t.me/+hash, t.me/joinchat/hash).
+async function joinChat(input) {
+  const raw = input.trim();
+  const inv = raw.match(/(?:t(?:elegram)?\.me\/\+|joinchat\/|^\+)([\w-]{10,})/i);
+  const v = raw.replace(/^https?:\/\//i, "").replace(/^(www\.)?(t|telegram)\.me\//i, "").replace(/^@/, "").split(/[/?#]/)[0];
+  if (!v) throw new Error("Enter a channel or group name or link");
+  if (T.state !== "ready") throw new Error("Sign in to Telegram first");
+  let title;
+  try {
+    if (inv) { const r = await T.client.invoke(new Api.messages.ImportChatInvite({ hash: inv[1] })); title = r.chats?.[0]?.title; }
+    else { const e = await T.client.getEntity(v); await T.client.invoke(new Api.channels.JoinChannel({ channel: e })); title = e.title; }
+  } catch (e) {
+    const m = e.errorMessage || e.message;
+    if (m === "USER_ALREADY_PARTICIPANT") throw new Error("You are already a member");
+    throw new Error({ INVITE_HASH_EXPIRED: "This invite link has expired", INVITE_HASH_INVALID: "This invite link is not valid", USERNAME_NOT_OCCUPIED: "No channel or group with that name", USERNAME_INVALID: "That is not a valid name", CHANNELS_TOO_MUCH: "You have joined too many channels", USER_BANNED_IN_CHANNEL: "You are banned from this chat" }[m] || m);
+  }
+  await loadChats();
+  return title || v;
 }
