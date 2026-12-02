@@ -58,7 +58,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.filter
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -144,89 +152,12 @@ fun LibraryScreen(
         }
     }
 
-    var showTools by remember { mutableStateOf(false) }
-
-    Box(Modifier.fillMaxSize()) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 20.dp)
-    ) {
-        if (filtered.isEmpty()) {
-            EmptyState(
-                icon = Icons.Rounded.MusicNote,
-                title = if (tracks.isEmpty()) "No music yet" else "Nothing found",
-                message = if (tracks.isEmpty()) "Import from Telegram or scan your device."
-                else "Try another search or filter.",
-                modifier = Modifier.fillMaxSize().padding(bottom = bottomPadding)
-            ) {
-                if (tracks.isEmpty()) {
-                    Spacer(Modifier.height(4.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Button(onClick = onOpenTelegramTab) { Text("Open Telegram") }
-                        OutlinedButton(onClick = onScanLocalMusic) { Text("Scan Device") }
-                    }
-                }
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(top = 56.dp, bottom = bottomPadding + 12.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                item(key = "play_all") {
-                    PlayShuffleButtons(
-                        onPlay = { onPlayTracks(filtered, 0) },
-                        onShuffle = { onPlayTracks(filtered.shuffled(), 0) },
-                        modifier = Modifier.padding(bottom = 8.dp)
-                    )
-                }
-                itemsIndexed(filtered, key = { _, item -> item.id }) { index, track ->
-                    LibraryTrackRow(
-                        track = track,
-                        isCurrent = track.id == currentTrackId,
-                        downloadProgress = activeDownloads[track.id],
-                        onClick = { onPlayTracks(filtered, index) },
-                        onAddToQueue = { onAddToQueue(track) },
-                        onAddToPlaylist = { playlistDialogTrack = track },
-                        onToggleFavorite = { onToggleFavorite(track) },
-                        onEditNote = { onEditNote(track) },
-                        onDownload = { onDownloadTrack(track) },
-                        onRemoveLocalFile = { onRemoveLocalFile(track) },
-                        onDelete = { deleteTarget = track }
-                    )
-                }
-            }
-        }
-    }
-
-    // Everything that used to sit above the list hides behind this small button.
-    Surface(
-        onClick = { showTools = !showTools },
-        shape = CircleShape,
-        color = if (showTools) MaterialTheme.colorScheme.primary
-        else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
-        shadowElevation = 6.dp,
-        modifier = Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 14.dp).size(40.dp)
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                if (showTools) Icons.Rounded.Close else Icons.Rounded.Tune,
-                if (showTools) "Hide tools" else "Show search and filters",
-                tint = if (showTools) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-            )
-        }
-    }
-    AnimatedVisibility(
-        visible = showTools,
-        enter = fadeIn() + slideInVertically { -it / 3 },
-        exit = fadeOut() + slideOutVertically { -it / 3 },
-        modifier = Modifier.align(Alignment.TopCenter).padding(top = 58.dp, start = 12.dp, end = 12.dp)
-    ) {
+    val toolsPanel: @Composable () -> Unit = {
         Surface(
             shape = RoundedCornerShape(22.dp),
             color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.97f),
-            shadowElevation = 14.dp
+            shadowElevation = 14.dp,
+            modifier = Modifier.padding(vertical = 8.dp)
         ) {
             Column(Modifier.padding(start = 12.dp, end = 4.dp, top = 12.dp, bottom = 10.dp)) {
         Row(
@@ -296,6 +227,78 @@ fun LibraryScreen(
             }
         }
     }
+
+    // The search panel is the first list item, scrolled out of sight at start: pulling down at the top
+    // reveals it with the list's own scrolling, and it snaps fully open or closed when the finger lifts.
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = 1)
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress }.filter { !it }.collect {
+            if (listState.firstVisibleItemIndex == 0) {
+                val height = listState.layoutInfo.visibleItemsInfo.firstOrNull()?.size ?: 0
+                listState.animateScrollToItem(if (listState.firstVisibleItemScrollOffset > height / 2) 1 else 0)
+            }
+        }
+    }
+    // With no list to scroll, the panel sits above the message; keep it open when the list comes back.
+    LaunchedEffect(filtered.isEmpty()) { if (filtered.isEmpty()) listState.scrollToItem(0) }
+
+    Box(Modifier.fillMaxSize()) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 20.dp)
+    ) {
+        if (filtered.isEmpty()) {
+            toolsPanel()
+            EmptyState(
+                icon = Icons.Rounded.MusicNote,
+                title = if (tracks.isEmpty()) "No music yet" else "Nothing found",
+                message = if (tracks.isEmpty()) "Import from Telegram or scan your device."
+                else "Try another search or filter.",
+                modifier = Modifier.fillMaxSize().padding(bottom = bottomPadding)
+            ) {
+                if (tracks.isEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(onClick = onOpenTelegramTab) { Text("Open Telegram") }
+                        OutlinedButton(onClick = onScanLocalMusic) { Text("Scan Device") }
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = bottomPadding + 12.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                item(key = "tools") { toolsPanel() }
+                item(key = "play_all") {
+                    PlayShuffleButtons(
+                        onPlay = { onPlayTracks(filtered, 0) },
+                        onShuffle = { onPlayTracks(filtered.shuffled(), 0) },
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                }
+                itemsIndexed(filtered, key = { _, item -> item.id }) { index, track ->
+                    LibraryTrackRow(
+                        track = track,
+                        isCurrent = track.id == currentTrackId,
+                        downloadProgress = activeDownloads[track.id],
+                        onClick = { onPlayTracks(filtered, index) },
+                        onAddToQueue = { onAddToQueue(track) },
+                        onAddToPlaylist = { playlistDialogTrack = track },
+                        onToggleFavorite = { onToggleFavorite(track) },
+                        onEditNote = { onEditNote(track) },
+                        onDownload = { onDownloadTrack(track) },
+                        onRemoveLocalFile = { onRemoveLocalFile(track) },
+                        onDelete = { deleteTarget = track }
+                    )
+                }
+            }
+        }
+    }
+
     }
 
     deleteTarget?.let { track ->

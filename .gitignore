@@ -9,5 +9,3 @@ local.properties
 # PWA
 pwa/node_modules/
 *.apk
-# the one APK kept in the repo is the latest build
-!TelePlay.apk

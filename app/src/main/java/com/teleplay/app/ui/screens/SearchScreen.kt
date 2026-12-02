@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
@@ -34,6 +35,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -42,7 +44,19 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.core.content.ContextCompat
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -102,14 +116,16 @@ fun SearchScreen(
 
     LaunchedEffect(ready) { if (ready) chats = tdLib.loadGroupsAndChannels() }
 
-    fun search() {
-        if (busy || query.isBlank() || !configured) return
+    fun search(text: String = query, onFound: (BotResult) -> Unit = {}) {
+        if (busy || text.isBlank() || !configured) return
         focus.clearFocus()
         onSaveTarget(settings.searchChatId, settings.searchChatTitle, bot)
         searching = true; results = null; message = ""
         scope.launch {
-            results = tdLib.searchViaBot(settings.searchChatId, bot, query).orEmpty()
+            val found = tdLib.searchViaBot(settings.searchChatId, bot, text).orEmpty()
+            results = found
             searching = false
+            found.firstOrNull()?.let(onFound)
         }
     }
 
@@ -123,6 +139,50 @@ fun SearchScreen(
             else { fetched = fetched + (r.command to a); then(a); message = doneMessage }
             loadingCmd = null
         }
+    }
+
+    // Voice: Persian speech becomes the query, goes to the bot as-is, and the first result plays.
+    val context = LocalContext.current
+    var listening by remember { mutableStateOf(false) }
+    val recognizer = remember { if (SpeechRecognizer.isRecognitionAvailable(context)) SpeechRecognizer.createSpeechRecognizer(context) else null }
+    DisposableEffect(recognizer) { onDispose { recognizer?.destroy() } }
+    fun listen() {
+        val r = recognizer ?: run { message = "Speech recognition is not available on this device."; return }
+        r.setRecognitionListener(object : RecognitionListener {
+            override fun onResults(b: Bundle?) {
+                listening = false
+                val text = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                if (text.isBlank()) { message = "I did not hear anything. Try again."; return }
+                query = text
+                search(text) { first -> act(first, "") { onPlayAudio(it) } }
+            }
+            override fun onError(error: Int) {
+                listening = false
+                message = if (error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED || error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE)
+                    "Persian speech recognition is not installed on this device." else "I did not hear anything. Try again."
+            }
+            override fun onReadyForSpeech(p: Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rms: Float) {}
+            override fun onBufferReceived(buf: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onPartialResults(p: Bundle?) {}
+            override fun onEvent(type: Int, p: Bundle?) {}
+        })
+        message = ""; listening = true
+        r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fa-IR")
+        })
+    }
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) listen() else message = "Allow the microphone to search by voice."
+    }
+    fun onMic() {
+        if (listening) { recognizer?.stopListening(); return }
+        if (busy) return
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) listen()
+        else micPermission.launch(Manifest.permission.RECORD_AUDIO)
     }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
@@ -183,8 +243,13 @@ fun SearchScreen(
             enabled = configured,
             placeholder = { Text("Song or artist name") },
             leadingIcon = { Icon(Icons.Rounded.Search, null) },
-            trailingIcon = if (query.isEmpty()) null else {
-                { IconButton({ query = "" }) { Icon(Icons.Rounded.Close, "Clear") } }
+            trailingIcon = {
+                Row {
+                    if (query.isNotEmpty()) IconButton({ query = "" }) { Icon(Icons.Rounded.Close, "Clear") }
+                    IconButton(::onMic, enabled = configured) {
+                        Icon(Icons.Rounded.Mic, "Search by voice", tint = if (listening) MaterialTheme.colorScheme.error else LocalContentColor.current)
+                    }
+                }
             },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { search() }),

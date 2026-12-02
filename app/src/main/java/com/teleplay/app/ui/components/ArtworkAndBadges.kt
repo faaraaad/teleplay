@@ -100,10 +100,11 @@ fun TrackArtwork(
     modifier: Modifier = Modifier
 ) {
     val pair = SubtleGradients[abs(seedText.hashCode()) % SubtleGradients.size]
+    // No File.exists() here: a disk check per row on the main thread made scrolling stutter. Coil fails quietly on a missing file.
     val model: Any? = when {
         artworkPath.isNullOrBlank() -> null
         artworkPath.startsWith("content://") || artworkPath.startsWith("http") -> artworkPath
-        else -> File(artworkPath).takeIf { it.exists() }
+        else -> File(artworkPath)
     }
 
     Box(
