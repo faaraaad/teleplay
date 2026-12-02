@@ -1,0 +1,124 @@
+package com.teleplay.app.data
+
+import org.json.JSONObject
+import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+enum class ThemeMode { DARK, LIGHT, SYSTEM }
+enum class ProxyType { NONE, SOCKS5, HTTP, MTPROTO }
+
+data class ProxyConfig(
+    val type: ProxyType = ProxyType.NONE,
+    val host: String = "",
+    val port: Int = 1080,
+    val username: String = "",
+    val password: String = "",
+    val secret: String = ""
+) {
+    val isConfigured: Boolean
+        get() = type != ProxyType.NONE && host.isNotBlank() && port in 1..65535
+}
+
+data class SettingsState(
+    val apiId: Int = 0,
+    val apiHash: String = "",
+    val proxy: ProxyConfig = ProxyConfig(),
+    val prefetchCount: Int = 1,
+    val prefetchWifiOnly: Boolean = false,
+    val themeMode: ThemeMode = ThemeMode.DARK,
+    val playbackSpeed: Float = 1.0f
+)
+
+class AppSettings(context: Context) {
+    private val prefs = context.getSharedPreferences("teleplay_prefs", Context.MODE_PRIVATE)
+
+    private val _state = MutableStateFlow(load())
+    val state: StateFlow<SettingsState> = _state.asStateFlow()
+
+    private fun load(): SettingsState {
+        val proxyType = runCatching {
+            ProxyType.valueOf(prefs.getString("proxy_type", ProxyType.NONE.name) ?: ProxyType.NONE.name)
+        }.getOrDefault(ProxyType.NONE)
+        val theme = runCatching {
+            ThemeMode.valueOf(prefs.getString("theme_mode", ThemeMode.DARK.name) ?: ThemeMode.DARK.name)
+        }.getOrDefault(ThemeMode.DARK)
+        return SettingsState(
+            apiId = prefs.getInt("api_id", 0),
+            apiHash = prefs.getString("api_hash", "") ?: "",
+            proxy = ProxyConfig(
+                type = proxyType,
+                host = prefs.getString("proxy_host", "") ?: "",
+                port = prefs.getInt("proxy_port", 1080),
+                username = prefs.getString("proxy_user", "") ?: "",
+                password = prefs.getString("proxy_pass", "") ?: "",
+                secret = prefs.getString("proxy_secret", "") ?: ""
+            ),
+            prefetchCount = prefs.getInt("prefetch_count", 1).coerceIn(1, 3),
+            prefetchWifiOnly = prefs.getBoolean("prefetch_wifi_only", false),
+            themeMode = theme,
+            playbackSpeed = prefs.getFloat("playback_speed", 1.0f).coerceIn(0.5f, 2.0f)
+        )
+    }
+
+    fun toJson(): JSONObject = JSONObject(prefs.all)
+
+    /** Applies settings from a backup. Blank API credentials never overwrite existing ones. */
+    fun restore(json: JSONObject) {
+        val current = state.value
+        val edit = prefs.edit()
+        if (json.optInt("api_id") > 0 && json.optString("api_hash").isNotBlank()) {
+            edit.putInt("api_id", json.optInt("api_id")).putString("api_hash", json.optString("api_hash"))
+        }
+        listOf("proxy_type", "proxy_host", "proxy_user", "proxy_pass", "proxy_secret", "theme_mode")
+            .filter(json::has)
+            .forEach { edit.putString(it, json.optString(it)) }
+        edit.putInt("proxy_port", json.optInt("proxy_port", current.proxy.port))
+            .putInt("prefetch_count", json.optInt("prefetch_count", current.prefetchCount))
+            .putBoolean("prefetch_wifi_only", json.optBoolean("prefetch_wifi_only", current.prefetchWifiOnly))
+            .putFloat("playback_speed", json.optDouble("playback_speed", current.playbackSpeed.toDouble()).toFloat())
+            .apply()
+        _state.value = load()
+    }
+
+    fun saveApiCredentials(apiId: Int, apiHash: String) {
+        prefs.edit()
+            .putInt("api_id", apiId)
+            .putString("api_hash", apiHash.trim())
+            .apply()
+        _state.value = load()
+    }
+
+    fun saveProxy(config: ProxyConfig) {
+        prefs.edit()
+            .putString("proxy_type", config.type.name)
+            .putString("proxy_host", config.host.trim())
+            .putInt("proxy_port", config.port)
+            .putString("proxy_user", config.username.trim())
+            .putString("proxy_pass", config.password)
+            .putString("proxy_secret", config.secret.trim())
+            .apply()
+        _state.value = load()
+    }
+
+    fun setPrefetchCount(count: Int) {
+        prefs.edit().putInt("prefetch_count", count.coerceIn(1, 3)).apply()
+        _state.value = load()
+    }
+
+    fun setPrefetchWifiOnly(wifiOnly: Boolean) {
+        prefs.edit().putBoolean("prefetch_wifi_only", wifiOnly).apply()
+        _state.value = load()
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        prefs.edit().putString("theme_mode", mode.name).apply()
+        _state.value = load()
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        prefs.edit().putFloat("playback_speed", speed.coerceIn(0.5f, 2.0f)).apply()
+        _state.value = load()
+    }
+}
