@@ -60,6 +60,13 @@ interface TelePlayDao {
     @Query("UPDATE tracks SET downloadStatus = :status, localUri = :localUri WHERE id = :trackId AND downloadStatus != 'PREVIEW'")
     suspend fun updateDownloadState(trackId: Long, status: String, localUri: String?)
 
+    @Query("UPDATE tracks SET fileSize = :fileSize WHERE id = :trackId")
+    suspend fun updateFileSize(trackId: Long, fileSize: Long)
+
+    /** Downloads that were running when the app was closed. */
+    @Query("UPDATE tracks SET downloadStatus = 'STREAM_ONLY' WHERE source = 'YOUTUBE' AND downloadStatus = 'DOWNLOADING'")
+    suspend fun resetInterruptedYouTubeDownloads()
+
     @Query("UPDATE tracks SET telegramFileId = :fileId WHERE id = :trackId")
     suspend fun updateTelegramFileId(trackId: Long, fileId: Int)
 

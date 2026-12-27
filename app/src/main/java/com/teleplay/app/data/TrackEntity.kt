@@ -7,6 +7,7 @@ import androidx.room.PrimaryKey
 object TrackSource {
     const val TELEGRAM = "TELEGRAM"
     const val LOCAL = "LOCAL"
+    const val YOUTUBE = "YOUTUBE"
 }
 
 object DownloadStatus {
@@ -27,9 +28,9 @@ object DownloadStatus {
 )
 data class TrackEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
-    /** Global Telegram file unique ID (null for local device files). Enforces global deduplication. */
+    /** Global Telegram file unique ID, or "yt:<videoId>" (null for local device files). Enforces global deduplication. */
     val telegramUniqueId: String? = null,
-    /** Persistent Telegram remote file ID used to re-resolve TDLib fileId across sessions. */
+    /** Persistent Telegram remote file ID used to re-resolve TDLib fileId across sessions; the cover URL for YouTube. */
     val telegramRemoteId: String? = null,
     /** Last known TDLib local integer fileId (ephemeral across DB resets, refreshed via remoteId). */
     val telegramFileId: Int = 0,
@@ -44,7 +45,7 @@ data class TrackEntity(
     val mimeType: String = "audio/mpeg",
     val durationSec: Int = 0,
     val fileSize: Long = 0L,
-    /** Source: TrackSource.TELEGRAM or TrackSource.LOCAL */
+    /** Source: TrackSource.TELEGRAM, LOCAL or YOUTUBE */
     val source: String = TrackSource.TELEGRAM,
     /** DownloadStatus: STREAM_ONLY, DOWNLOADING, DOWNLOADED */
     val downloadStatus: String = DownloadStatus.STREAM_ONLY,

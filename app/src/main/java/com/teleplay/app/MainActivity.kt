@@ -1,6 +1,7 @@
 package com.teleplay.app
 
 import androidx.room.withTransaction
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.teleplay.app.data.ThemeMode
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -50,6 +51,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.EditNote
@@ -76,6 +78,7 @@ import com.teleplay.app.data.TrackEntity
 import com.teleplay.app.data.TrackSource
 import com.teleplay.app.telegram.DiscoveredAudio
 import com.teleplay.app.ui.components.MiniPlayerBar
+import com.teleplay.app.ui.screens.AddToPlaylistDialog
 import com.teleplay.app.ui.screens.LibraryScreen
 import com.teleplay.app.ui.screens.NoteEditorDialog
 import com.teleplay.app.ui.screens.NotesScreen
@@ -83,6 +86,7 @@ import com.teleplay.app.ui.screens.NowPlayingScreen
 import com.teleplay.app.ui.screens.PlaylistsScreen
 import com.teleplay.app.ui.screens.ProxyConfigDialog
 import com.teleplay.app.ui.screens.SearchScreen
+import com.teleplay.app.ui.screens.YouTubeScreen
 import com.teleplay.app.ui.screens.SettingsScreen
 import com.teleplay.app.ui.screens.TelegramScreen
 import com.teleplay.app.ui.theme.TelePlayTheme
@@ -90,7 +94,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private enum class NavTab { LIBRARY, PLAYLISTS, NOTES, TELEGRAM, SEARCH }
+private enum class NavTab { LIBRARY, PLAYLISTS, NOTES, TELEGRAM, SEARCH, YOUTUBE }
 
 class MainActivity : ComponentActivity() {
 
@@ -116,7 +120,9 @@ private fun TelePlayRoot(app: TelePlayApp) {
 
     val settings by app.settings.state.collectAsState()
     val authState by app.tdLibManager.authState.collectAsState()
-    val activeDownloads by app.tdLibManager.activeTrackDownloads.collectAsState()
+    val telegramDownloads by app.tdLibManager.activeTrackDownloads.collectAsState()
+    val youTubeDownloads by app.youTubeManager.activeTrackDownloads.collectAsState()
+    val activeDownloads = telegramDownloads + youTubeDownloads
     val playback by app.playerController.state.collectAsState()
 
     val allTracks by dao.observeAllTracks().collectAsState(initial = emptyList())
@@ -131,7 +137,13 @@ private fun TelePlayRoot(app: TelePlayApp) {
     var showNowPlaying by remember { mutableStateOf(false) }
     var showProxyDialog by remember { mutableStateOf(false) }
     var noteDialogTrack by remember { mutableStateOf<TrackEntity?>(null) }
+    var queueToSave by remember { mutableStateOf<List<TrackEntity>?>(null) }
     var lastBackPressMs by remember { mutableStateOf(0L) }
+
+    LifecycleResumeEffect(Unit) {
+        app.resumes.value++
+        onPauseOrDispose {}
+    }
 
     LaunchedEffect(allTracks) { app.playerController.syncTracks(allTracks) }
     // So the player does not reopen by itself the next time something plays after the queue was cleared.
@@ -157,6 +169,11 @@ private fun TelePlayRoot(app: TelePlayApp) {
     fun addToQueue(track: TrackEntity) {
         val message = if (app.playerController.addToQueue(track)) "Added to queue, plays next" else "Already playing"
         Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+    }
+
+    fun downloadTrack(track: TrackEntity, priority: Int) {
+        if (track.source == TrackSource.YOUTUBE) app.youTubeManager.startDownload(track.id)
+        else app.tdLibManager.startFullDownload(track, priority)
     }
 
     fun scanDeviceMusicNow() {
@@ -244,7 +261,7 @@ private fun TelePlayRoot(app: TelePlayApp) {
         mimeType = mimeType,
         durationSec = durationSec,
         fileSize = fileSize,
-        source = TrackSource.TELEGRAM,
+        source = if (uniqueId.startsWith("yt:")) TrackSource.YOUTUBE else TrackSource.TELEGRAM,
         downloadStatus = status,
         artworkPath = thumbnailPath
     )
@@ -277,6 +294,17 @@ private fun TelePlayRoot(app: TelePlayApp) {
                 dao.getTrackByTelegramUniqueId(audio.uniqueId)
             } ?: return@launch
             app.playerController.playTracks(listOf(track))
+        }
+    }
+
+    fun playNextFromSearch(audio: DiscoveredAudio) {
+        scope.launch {
+            val track = withContext(Dispatchers.IO) {
+                dao.insertTrackIgnore(audio.toTrack(DownloadStatus.STREAM_ONLY))
+                dao.promotePreview(audio.uniqueId)
+                dao.getTrackByTelegramUniqueId(audio.uniqueId)
+            }
+            if (track != null) addToQueue(track)
         }
     }
 
@@ -334,16 +362,18 @@ private fun TelePlayRoot(app: TelePlayApp) {
             }
 
             val first = items.first()
-            val prevSync = dao.getSyncedChannel(first.chatId)
-            dao.upsertSyncedChannel(
-                SyncedChannelEntity(
-                    chatId = first.chatId,
-                    title = first.chatTitle,
-                    lastSyncedMessageId = maxOf(maxMessageId, prevSync?.lastSyncedMessageId ?: 0L),
-                    lastSyncedAt = System.currentTimeMillis(),
-                    importedCount = (prevSync?.importedCount ?: 0) + imported
+            if (first.chatId != 0L) { // YouTube results belong to no chat
+                val prevSync = dao.getSyncedChannel(first.chatId)
+                dao.upsertSyncedChannel(
+                    SyncedChannelEntity(
+                        chatId = first.chatId,
+                        title = first.chatTitle,
+                        lastSyncedMessageId = maxOf(maxMessageId, prevSync?.lastSyncedMessageId ?: 0L),
+                        lastSyncedAt = System.currentTimeMillis(),
+                        importedCount = (prevSync?.importedCount ?: 0) + imported
+                    )
                 )
-            )
+            }
 
             withContext(Dispatchers.Main) {
                 val msg = buildString {
@@ -362,7 +392,8 @@ private fun TelePlayRoot(app: TelePlayApp) {
             "Playlists" to Icons.AutoMirrored.Rounded.QueueMusic,
             "Notes" to Icons.Rounded.EditNote,
             "Telegram" to Icons.AutoMirrored.Rounded.Send,
-            "Search" to Icons.Rounded.Search
+            "Search" to Icons.Rounded.Search,
+            "YouTube Music" to Icons.Rounded.SmartDisplay
         )
     }
 
@@ -407,7 +438,7 @@ private fun TelePlayRoot(app: TelePlayApp) {
                                 },
                                 onEditNote = { t -> noteDialogTrack = t },
                                 onDownloadTrack = { t ->
-                                    app.tdLibManager.startFullDownload(t, priority = 20)
+                                    downloadTrack(t, priority = 20)
                                     Toast.makeText(context, "Downloading to Music/TelePlay", Toast.LENGTH_SHORT).show()
                                 },
                                 onRemoveLocalFile = { t ->
@@ -514,16 +545,19 @@ private fun TelePlayRoot(app: TelePlayApp) {
                                 playingUniqueId = playback.currentTrack?.telegramUniqueId,
                                 isPlaying = playback.isPlaying,
                                 onPlayAudio = ::playPreview,
-                                onPlayNext = { audio ->
-                                    scope.launch {
-                                        val track = withContext(Dispatchers.IO) {
-                                            dao.insertTrackIgnore(audio.toTrack(DownloadStatus.STREAM_ONLY))
-                                            dao.promotePreview(audio.uniqueId)
-                                            dao.getTrackByTelegramUniqueId(audio.uniqueId)
-                                        }
-                                        if (track != null) addToQueue(track)
-                                    }
-                                },
+                                onPlayNext = ::playNextFromSearch,
+                                onAddAudio = { importDiscoveredAudio(listOf(it), false, null, null) },
+                                bottomPadding = floatingChromeSpace
+                            )
+                        }
+
+                        NavTab.YOUTUBE -> {
+                            YouTubeScreen(
+                                youTube = app.youTubeManager,
+                                playingUniqueId = playback.currentTrack?.telegramUniqueId,
+                                isPlaying = playback.isPlaying,
+                                onPlayAudio = ::playPreview,
+                                onPlayNext = ::playNextFromSearch,
                                 onAddAudio = { importDiscoveredAudio(listOf(it), false, null, null) },
                                 bottomPadding = floatingChromeSpace
                             )
@@ -601,13 +635,15 @@ private fun TelePlayRoot(app: TelePlayApp) {
                             onDismiss = { app.playerController.clearQueue() }
                         )
                     }
-                    // Icon-only tab bar: no box, just the icons over the list.
+                    // Icon-only tab bar on a translucent pill, so the icons don't blend into song names.
                     Row(
                         Modifier
                             .navigationBarsPadding()
                             .padding(start = 20.dp, end = 20.dp, bottom = 8.dp)
                             .fillMaxWidth()
-                            .height(52.dp),
+                            .height(52.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.85f)),
                         horizontalArrangement = Arrangement.SpaceAround,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -653,6 +689,7 @@ private fun TelePlayRoot(app: TelePlayApp) {
                         onSetPrefetchCount = { app.settings.setPrefetchCount(it) },
                         onSetPrefetchWifiOnly = { app.settings.setPrefetchWifiOnly(it) },
                         onSetThemeMode = { app.settings.setThemeMode(it) },
+                        onSetVoice = { app.settings.setVoice(it) },
                         onScanLocalMusic = { requestPermissionsAndScanLocal() },
                         onExportData = { uri, password -> app.backupManager.export(uri, password) },
                         onImportData = { uri, password ->
@@ -700,16 +737,42 @@ private fun TelePlayRoot(app: TelePlayApp) {
                             },
                             onEditNote = { t -> noteDialogTrack = t },
                             onDownloadTrack = { t ->
-                                app.tdLibManager.startFullDownload(t, priority = 24)
+                                downloadTrack(t, priority = 24)
                             },
                             onSetSpeed = { app.playerController.setPlaybackSpeed(it) },
                             onSetSleepTimer = { app.playerController.setSleepTimerMinutes(it) },
                             onJumpQueue = { app.playerController.jumpToQueueIndex(it) },
                             onMoveQueue = { from, to -> app.playerController.moveQueueItem(from, to) },
                             onRemoveQueue = { app.playerController.removeQueueItem(it) },
-                            onClearQueue = { app.playerController.clearQueue() }
+                            onClearQueue = { app.playerController.clearQueue() },
+                            onSaveQueue = { queueToSave = playback.queue }
                         )
                     }
+                }
+
+                queueToSave?.let { queue ->
+                    // Appends in queue order; songs already in the playlist are ignored by the insert.
+                    fun save(existingId: Long?, newName: String) {
+                        queueToSave = null
+                        scope.launch(Dispatchers.IO) {
+                            val pid = existingId ?: dao.insertPlaylist(PlaylistEntity(name = newName))
+                            var pos = dao.getMaxPlaylistPosition(pid) + 1
+                            queue.forEach { t ->
+                                // Search previews are deleted later, so saved ones join the library.
+                                t.telegramUniqueId?.let { dao.promotePreview(it) }
+                                dao.insertPlaylistTrack(PlaylistTrackCrossRef(pid, t.id, pos++))
+                            }
+                        }
+                        Toast.makeText(context, "Queue saved to playlist", Toast.LENGTH_SHORT).show()
+                    }
+                    AddToPlaylistDialog(
+                        title = "Save queue",
+                        subtitle = "${queue.size} tracks",
+                        playlists = playlists,
+                        onDismiss = { queueToSave = null },
+                        onSelectPlaylist = { save(it, "") },
+                        onCreateAndAdd = { save(null, it) }
+                    )
                 }
 
                 noteDialogTrack?.let { track ->

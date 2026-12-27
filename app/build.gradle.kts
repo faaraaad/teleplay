@@ -40,6 +40,7 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        isCoreLibraryDesugaringEnabled = true // NewPipe Extractor uses Java APIs newer than minSdk 26
     }
 
     buildFeatures {
@@ -53,6 +54,8 @@ android {
         }
         jniLibs {
             useLegacyPackaging = true
+            // Voice commands ship for ARM phones only; x86 copies would add ~60 MB.
+            excludes += listOf("**/x86*/libsherpa-onnx-jni.so", "**/x86/libonnxruntime.so")
         }
     }
 }
@@ -89,6 +92,13 @@ dependencies {
 
     // TDLib prebuilt Android AAR (org.drinkless.tdlib.*)
     implementation("io.github.tdlib-android:core:0.1.3")
+
+    // Offline voice commands: keyword spotting + Silero VAD (github.com/k2-fsa/sherpa-onnx, v2.0.3)
+    implementation(files("libs/sherpa-onnx.aar"))
+
+    // YouTube Music search and stream links (GPLv3). Update this first when YouTube stops working.
+    implementation("com.github.teamnewpipe:NewPipeExtractor:v0.27.2")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
 
     // Image loading & Palette for dynamic album-art colors
     implementation("io.coil-kt:coil-compose:2.7.0")

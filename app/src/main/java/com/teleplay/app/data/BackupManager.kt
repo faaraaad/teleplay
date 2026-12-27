@@ -8,6 +8,7 @@ import android.net.Uri
 import android.util.Base64
 import androidx.room.withTransaction
 import com.teleplay.app.telegram.TdLibManager
+import com.teleplay.app.youtube.YouTubeManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -23,7 +24,8 @@ class BackupManager(
     private val context: Context,
     private val database: TelePlayDatabase,
     private val settings: AppSettings,
-    private val tdLib: TdLibManager
+    private val tdLib: TdLibManager,
+    private val youTube: YouTubeManager
 ) {
     private companion object {
         const val VERSION = 1
@@ -65,8 +67,9 @@ class BackupManager(
             ?.let { Base64.decode(it, Base64.NO_WRAP) }
 
         withContext(Dispatchers.Main) { beforeReplace() }
-        // Telegram is stopped so that no running download writes into the replaced library.
+        // Telegram and YouTube are stopped so that no running download writes into the replaced library.
         tdLib.whileStopped {
+            youTube.stopDownloads()
             database.withTransaction {
                 val db = database.openHelper.writableDatabase
                 rows.forEach { (table, array) ->
@@ -89,7 +92,7 @@ class BackupManager(
         track.put("telegramFileId", 0)
         track.putNull("localUri")
         track.putNull("artworkPath")
-        if (track.getAsString("source") == TrackSource.TELEGRAM) {
+        if (track.getAsString("source") != TrackSource.LOCAL) {
             track.put("downloadStatus", DownloadStatus.STREAM_ONLY)
         }
     }

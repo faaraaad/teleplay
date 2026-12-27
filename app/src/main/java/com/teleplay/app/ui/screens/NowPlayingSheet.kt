@@ -51,6 +51,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDownload
@@ -122,7 +123,8 @@ fun NowPlayingScreen(
     onJumpQueue: (Int) -> Unit,
     onMoveQueue: (Int, Int) -> Unit,
     onRemoveQueue: (Int) -> Unit,
-    onClearQueue: () -> Unit
+    onClearQueue: () -> Unit,
+    onSaveQueue: () -> Unit
 ) {
     val track = playback.currentTrack ?: return
     BackHandler { onDismiss() }
@@ -253,7 +255,7 @@ fun NowPlayingScreen(
                         )
                     }
                 }
-                if (track.source == TrackSource.TELEGRAM && track.downloadStatus == DownloadStatus.STREAM_ONLY) {
+                if (track.source != TrackSource.LOCAL && track.downloadStatus == DownloadStatus.STREAM_ONLY) {
                     IconButton(onClick = { onDownloadTrack(track) }) {
                         Icon(
                             Icons.Rounded.CloudDownload,
@@ -451,6 +453,7 @@ fun NowPlayingScreen(
             onJumpQueue = onJumpQueue,
             onMoveQueue = onMoveQueue,
             onRemoveQueue = onRemoveQueue,
+            onSaveQueue = onSaveQueue,
             onClearQueue = {
                 showQueueSheet = false
                 onDismiss()
@@ -532,7 +535,8 @@ private fun QueueSheet(
     onJumpQueue: (Int) -> Unit,
     onMoveQueue: (Int, Int) -> Unit,
     onRemoveQueue: (Int) -> Unit,
-    onClearQueue: () -> Unit
+    onClearQueue: () -> Unit,
+    onSaveQueue: () -> Unit
 ) {
     var confirmClear by remember { mutableStateOf(false) }
     // null while the search field is closed.
@@ -568,6 +572,9 @@ private fun QueueSheet(
                         if (query == null) Icons.Rounded.Search else Icons.Rounded.SearchOff,
                         contentDescription = if (query == null) "Search queue" else "Close search"
                     )
+                }
+                IconButton(onClick = onSaveQueue) {
+                    Icon(Icons.Rounded.LibraryAdd, contentDescription = "Save queue as playlist")
                 }
                 TextButton(onClick = { confirmClear = true }) {
                     Icon(Icons.Rounded.DeleteSweep, null, modifier = Modifier.size(18.dp))

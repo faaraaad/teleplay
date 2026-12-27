@@ -120,7 +120,8 @@ class PlayerController(
         override fun onPlayerError(error: PlaybackException) {
             Toast.makeText(
                 context,
-                "Couldn't play this track. Check connection and Telegram sign-in.",
+                if (_state.value.currentTrack?.source == TrackSource.YOUTUBE) "Couldn't play this track. Check that YouTube opens on this connection."
+                else "Couldn't play this track. Check connection and Telegram sign-in.",
                 Toast.LENGTH_LONG
             ).show()
         }
@@ -176,7 +177,7 @@ class PlayerController(
     }
 
     private fun buildMediaItem(track: TrackEntity): MediaItem {
-        // Telegram tracks are resolved at load time by TdLibDataSource: device copy first, else stream.
+        // Telegram and YouTube tracks are resolved at load time by TdLibDataSource: device copy first, else stream.
         val uri: Uri = if (track.source == TrackSource.LOCAL && !track.localUri.isNullOrBlank()) {
             Uri.parse(track.localUri)
         } else {

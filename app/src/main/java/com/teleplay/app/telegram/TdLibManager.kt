@@ -768,7 +768,7 @@ class TdLibManager(
     }
 }
 
-/** One row of the bot's search reply. [command] is the "/dl_xxxx" text to send back. */
+/** One search result. [command] is the "/dl_xxxx" text to send back to the bot, or the YouTube video id. */
 data class BotResult(val title: String, val meta: String, val command: String)
 
 // shortcut: tied to moozikestan_bot's current format ("N. title" / meta line / "/dl_id"); update if the bot changes.

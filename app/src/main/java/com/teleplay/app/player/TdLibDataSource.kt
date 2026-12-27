@@ -11,8 +11,10 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import com.teleplay.app.data.PublicMusicStorage
 import com.teleplay.app.data.TelePlayDao
+import com.teleplay.app.data.TrackSource
 import com.teleplay.app.telegram.FileDownloadState
 import com.teleplay.app.telegram.TdLibManager
+import com.teleplay.app.youtube.YouTubeManager
 import kotlinx.coroutines.runBlocking
 import org.drinkless.tdlib.TdApi
 import java.io.File
@@ -22,7 +24,7 @@ import java.io.RandomAccessFile
 import kotlin.math.min
 
 /**
- * Custom Media3 DataSource for `tdlib://track/<trackId>` URIs.
+ * Custom Media3 DataSource for `tdlib://track/<trackId>` URIs: the device copy, else Telegram or YouTube.
  * Handles progressive streaming, safe cancellation (converting InterruptedException to
  * InterruptedIOException), and protects TDLib's temp file from deletion while streaming.
  */
@@ -31,7 +33,8 @@ class TdLibDataSource(
     private val context: Context,
     private val dao: TelePlayDao,
     private val tdLib: TdLibManager,
-    private val publicStorage: PublicMusicStorage
+    private val publicStorage: PublicMusicStorage,
+    private val youTube: YouTubeManager
 ) : BaseDataSource(/* isNetwork = */ true) {
 
     private var currentUri: Uri? = null
@@ -42,6 +45,7 @@ class TdLibDataSource(
     private var bytesRemaining: Long = C.LENGTH_UNSET.toLong()
     private var raf: RandomAccessFile? = null
     private var fallbackDelegate: DataSource? = null
+    private var youTubeTrackId = 0L
     private var opened = false
 
     private inline fun <T> runBlockingSafe(crossinline block: suspend () -> T): T {
@@ -71,6 +75,16 @@ class TdLibDataSource(
             fallbackDelegate = delegate
             val localSpec = dataSpec.buildUpon().setUri(Uri.parse(verifiedLocalUri)).build()
             val len = delegate.open(localSpec)
+            opened = true
+            transferStarted(dataSpec)
+            return len
+        }
+
+        if (track.source == TrackSource.YOUTUBE) {
+            val delegate = youTube.createDataSource()
+            fallbackDelegate = delegate
+            val len = delegate.open(dataSpec.buildUpon().setUri(youTube.uriOf(track)).build())
+            youTubeTrackId = trackId
             opened = true
             transferStarted(dataSpec)
             return len
@@ -186,6 +200,9 @@ class TdLibDataSource(
     override fun close() {
         fallbackDelegate?.close()
         fallbackDelegate = null
+        // Whatever the player did not load is fetched now, so a played library song is always saved.
+        if (youTubeTrackId > 0L) youTube.startDownload(youTubeTrackId)
+        youTubeTrackId = 0L
         runCatching { raf?.close() }
         raf = null
         val activeFileId = fileId
@@ -205,13 +222,14 @@ class TdLibDataSource(
         private val context: Context,
         private val dao: TelePlayDao,
         private val tdLib: TdLibManager,
-        private val publicStorage: PublicMusicStorage
+        private val publicStorage: PublicMusicStorage,
+        private val youTube: YouTubeManager
     ) : DataSource.Factory {
         private val defaultFactory = DefaultDataSource.Factory(context)
 
         override fun createDataSource(): DataSource {
             return RoutingDataSource(
-                tdLibDataSource = TdLibDataSource(context, dao, tdLib, publicStorage),
+                tdLibDataSource = TdLibDataSource(context, dao, tdLib, publicStorage, youTube),
                 defaultDataSource = defaultFactory.createDataSource()
             )
         }

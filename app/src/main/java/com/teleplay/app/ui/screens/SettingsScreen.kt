@@ -51,6 +51,7 @@ import com.teleplay.app.data.ProxyConfig
 import com.teleplay.app.data.ProxyType
 import com.teleplay.app.data.SettingsState
 import com.teleplay.app.data.ThemeMode
+import com.teleplay.app.data.VoiceConfig
 import com.teleplay.app.telegram.TdAuthState
 
 @Composable
@@ -62,6 +63,7 @@ fun SettingsScreen(
     onSetPrefetchCount: (Int) -> Unit,
     onSetPrefetchWifiOnly: (Boolean) -> Unit,
     onSetThemeMode: (ThemeMode) -> Unit,
+    onSetVoice: (VoiceConfig) -> Unit,
     onScanLocalMusic: () -> Unit,
     onLogoutTelegram: () -> Unit,
     onJoinChat: suspend (String) -> String?,
@@ -231,6 +233,12 @@ fun SettingsScreen(
             item {
                 SettingsSection(title = "BACKUP") {
                     BackupSection(onExportData, onImportData, onDataImported)
+                }
+            }
+
+            item {
+                SettingsSection(title = "VOICE COMMANDS") {
+                    VoiceSection(settings.voice, onSetVoice)
                 }
             }
 

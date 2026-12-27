@@ -127,8 +127,8 @@ class PublicMusicStorage(private val context: Context) {
     }
 
     /**
-     * Returns the playable URI of this track's copy on the device, or null if it has to come from
-     * Telegram. Also corrects the stored download state, which may be stale in either direction.
+     * Returns the playable URI of this track's copy on the device, or null if it has to be
+     * streamed. Also corrects the stored download state, which may be stale in either direction.
      */
     suspend fun adoptLocalCopy(dao: TelePlayDao, trackId: Long): String? = withContext(Dispatchers.IO) {
         val track = dao.getTrackById(trackId) ?: return@withContext null
@@ -145,12 +145,12 @@ class PublicMusicStorage(private val context: Context) {
     }
 
     /**
-     * Reconnects library entries to audio that is already on this device: downloaded Telegram
+     * Reconnects library entries to audio that is already on this device: downloaded
      * tracks, and device tracks that lost their location (after importing a backup).
      */
     suspend fun relinkDeviceFiles(dao: TelePlayDao, found: List<TrackEntity>) {
         dao.getAllTracks().forEach { track ->
-            if (track.source == TrackSource.TELEGRAM) {
+            if (track.source != TrackSource.LOCAL) {
                 adoptLocalCopy(dao, track.id)
             } else if (track.localUri == null) {
                 val match = found.firstOrNull {

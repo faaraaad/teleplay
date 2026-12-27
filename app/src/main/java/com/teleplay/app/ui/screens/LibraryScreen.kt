@@ -136,7 +136,7 @@ fun LibraryScreen(
             val matchesFilter = when (filter) {
                 LibraryFilter.ALL -> true
                 LibraryFilter.DOWNLOADED -> t.downloadStatus == DownloadStatus.DOWNLOADED
-                LibraryFilter.STREAM -> t.source == TrackSource.TELEGRAM && t.downloadStatus != DownloadStatus.DOWNLOADED
+                LibraryFilter.STREAM -> t.source != TrackSource.LOCAL && t.downloadStatus != DownloadStatus.DOWNLOADED
                 LibraryFilter.LOCAL -> t.source == TrackSource.LOCAL
             }
             val matchesChannel = selectedChannel == null || t.chatTitle == selectedChannel
@@ -313,7 +313,8 @@ fun LibraryScreen(
 
     playlistDialogTrack?.let { track ->
         AddToPlaylistDialog(
-            track = track,
+            title = "Add to Playlist",
+            subtitle = track.displayName,
             playlists = playlists,
             onDismiss = { playlistDialogTrack = null },
             onSelectPlaylist = { pid ->
@@ -399,7 +400,7 @@ private fun LibraryTrackRow(
                     },
                     onClick = { menuExpanded = false; onToggleFavorite() }
                 )
-                if (track.source == TrackSource.TELEGRAM) {
+                if (track.source != TrackSource.LOCAL) {
                     if (track.downloadStatus != DownloadStatus.DOWNLOADED) {
                         DropdownMenuItem(
                             text = { Text("Download Offline") },
@@ -428,7 +429,8 @@ private fun LibraryTrackRow(
 
 @Composable
 fun AddToPlaylistDialog(
-    track: TrackEntity,
+    title: String,
+    subtitle: String,
     playlists: List<PlaylistWithCount>,
     onDismiss: () -> Unit,
     onSelectPlaylist: (Long) -> Unit,
@@ -437,11 +439,11 @@ fun AddToPlaylistDialog(
     var newName by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Add to Playlist") },
+        title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = track.displayName,
+                    text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

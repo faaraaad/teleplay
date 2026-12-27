@@ -131,7 +131,7 @@ fun TrackArtwork(
     }
 }
 
-/** Where the audio will come from: on this device, downloading now, or streamed from Telegram. */
+/** Where the audio will come from: on this device, downloading now, or streamed. */
 @Composable
 fun TrackStatusBadge(
     track: TrackEntity,
@@ -153,7 +153,11 @@ fun TrackStatusBadge(
             }
             else -> Icon(
                 imageVector = if (onDevice) Icons.Rounded.DownloadDone else Icons.Rounded.CloudQueue,
-                contentDescription = if (onDevice) "On this device" else "In Telegram cloud",
+                contentDescription = when {
+                    onDevice -> "On this device"
+                    track.source == TrackSource.YOUTUBE -> "On YouTube Music"
+                    else -> "In Telegram cloud"
+                },
                 tint = when {
                     !onDevice -> MaterialTheme.colorScheme.onSurfaceVariant
                     // Darker green on light backgrounds keeps the icon legible.

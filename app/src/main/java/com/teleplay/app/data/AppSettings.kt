@@ -2,6 +2,8 @@ package com.teleplay.app.data
 
 import org.json.JSONObject
 import android.content.Context
+import com.teleplay.app.voice.VoiceAction
+import com.teleplay.app.voice.VoiceSamples
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,7 +23,15 @@ data class ProxyConfig(
         get() = type != ProxyType.NONE && host.isNotBlank() && port in 1..65535
 }
 
+data class VoiceConfig(
+    val enabled: Boolean = false,
+    val sensitivity: Float = 0.5f,
+    /** Recorded samples per action; an action needs 2 or more to be recognised. */
+    val samples: Map<VoiceAction, Int> = emptyMap()
+)
+
 data class SettingsState(
+    val voice: VoiceConfig = VoiceConfig(),
     val apiId: Int = 0,
     val apiHash: String = "",
     val proxy: ProxyConfig = ProxyConfig(),
@@ -36,6 +46,7 @@ data class SettingsState(
 
 class AppSettings(context: Context) {
     private val prefs = context.getSharedPreferences("teleplay_prefs", Context.MODE_PRIVATE)
+    private val samplesDir = VoiceSamples.dir(context.filesDir)
 
     private val _state = MutableStateFlow(load())
     val state: StateFlow<SettingsState> = _state.asStateFlow()
@@ -47,7 +58,13 @@ class AppSettings(context: Context) {
         val theme = runCatching {
             ThemeMode.valueOf(prefs.getString("theme_mode", ThemeMode.DARK.name) ?: ThemeMode.DARK.name)
         }.getOrDefault(ThemeMode.DARK)
+        val voiceDefaults = VoiceConfig()
         return SettingsState(
+            voice = VoiceConfig(
+                enabled = prefs.getBoolean("voice_enabled", false),
+                samples = VoiceAction.entries.associateWith { VoiceSamples.count(samplesDir, it) },
+                sensitivity = prefs.getFloat("voice_sensitivity", voiceDefaults.sensitivity).coerceIn(0f, 1f)
+            ),
             apiId = prefs.getInt("api_id", 0),
             apiHash = prefs.getString("api_hash", "") ?: "",
             proxy = ProxyConfig(
@@ -68,7 +85,7 @@ class AppSettings(context: Context) {
         )
     }
 
-    fun toJson(): JSONObject = JSONObject(prefs.all.filterKeys { it != "api_id" && it != "api_hash" })
+    fun toJson(): JSONObject = JSONObject(prefs.all.filterKeys { it !in setOf("api_id", "api_hash", "voice_enabled") })
 
     /** Applies settings from a backup. The Telegram API credentials always come from the worker. */
     fun restore(json: JSONObject) {
@@ -81,7 +98,21 @@ class AppSettings(context: Context) {
             .putInt("prefetch_count", json.optInt("prefetch_count", current.prefetchCount))
             .putBoolean("prefetch_wifi_only", json.optBoolean("prefetch_wifi_only", current.prefetchWifiOnly))
             .putFloat("playback_speed", json.optDouble("playback_speed", current.playbackSpeed.toDouble()).toFloat())
+            .putFloat("voice_sensitivity", json.optDouble("voice_sensitivity", current.voice.sensitivity.toDouble()).toFloat())
             .apply()
+        _state.value = load()
+    }
+
+    /** The on/off switch and the voice samples are deliberately not part of a backup. */
+    fun setVoice(voice: VoiceConfig) {
+        prefs.edit()
+            .putBoolean("voice_enabled", voice.enabled)
+            .putFloat("voice_sensitivity", voice.sensitivity)
+            .apply()
+        _state.value = load()
+    }
+
+    fun voiceSamplesChanged() {
         _state.value = load()
     }
 

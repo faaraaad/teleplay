@@ -7,6 +7,7 @@ import com.teleplay.app.data.AppSettings
 import com.teleplay.app.data.TrackEntity
 import com.teleplay.app.data.TrackSource
 import com.teleplay.app.telegram.TdLibManager
+import com.teleplay.app.youtube.YouTubeManager
 
 /**
  * Automatically prefetches upcoming stream-only tracks in the active playlist/queue
@@ -15,7 +16,8 @@ import com.teleplay.app.telegram.TdLibManager
 class PrefetchManager(
     private val context: Context,
     private val settings: AppSettings,
-    private val tdLib: TdLibManager
+    private val tdLib: TdLibManager,
+    private val youTube: YouTubeManager
 ) {
     fun prefetchUpcoming(queue: List<TrackEntity>, currentIndex: Int) {
         if (queue.isEmpty() || currentIndex < 0) return
@@ -27,6 +29,7 @@ class PrefetchManager(
             val idx = currentIndex + offset
             if (idx >= queue.size) break
             val nextTrack = queue[idx]
+            if (nextTrack.source == TrackSource.YOUTUBE) youTube.startDownload(nextTrack.id)
             if (nextTrack.source != TrackSource.TELEGRAM) continue
             // Trigger background download with priority slightly below active playback (32)
             tdLib.startFullDownload(nextTrack, priority = (20 - offset).coerceAtLeast(10))
